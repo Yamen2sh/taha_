@@ -745,8 +745,18 @@ def admin_panel(request):
         elif 'submit_student' in request.POST:
             student_form = StudentForm(request.POST)
             if student_form.is_valid():
-                student_form.save()
-                messages.success(request, 'تمت إضافة الطالب بنجاح.')
+                student = student_form.save(commit=False)
+                if student.circle_id is None:
+                    # بلا حلقة ⇒ قائمة الانتظار: بكل بياناته، وبلا سجلات حضور/غياب.
+                    student.waiting_since = timezone.now()
+                else:
+                    student.waiting_since = None
+                student.save()
+                if student.circle_id is None:
+                    messages.success(request, f'سُجّل «{student.name}» في قائمة الانتظار — '
+                                              f'لا سجلات حضور حتى يُسند إلى حلقة.')
+                else:
+                    messages.success(request, f'تمت إضافة الطالب «{student.name}» إلى {student.circle.name}.')
                 return redirect('admin_panel')
         elif 'submit_course' in request.POST:
             course_form = CourseForm(request.POST)
@@ -3403,6 +3413,8 @@ def _recitation_item(r, today):
         'range': r.range_display, 'ayahs': r.ayah_count,
         'grade': r.grade, 'grade_display': r.get_grade_display() if r.grade else '',
         'partner_id': r.partner_id, 'partner_name': r.partner_name,
+        'partner_role': r.partner_role,
+        'partner_role_display': r.get_partner_role_display() if r.partner_role else '',
         'notes': r.notes_display,
     }
 
@@ -3622,8 +3634,13 @@ def recitation_page(request):
         unrecited[sid] = min(quran.LAST_PAGE, (m or 0) + 1)
 
     # زملاء الحلقة: قائمة «يسرد مع الطالب» (طالب آخر في نفس الحلقة)
-    partners = [{'id': st.id, 'name': st.name, 'last_page': (last_by.get(st.id).last_page
-                if last_by.get(st.id) else None)} for st in students]
+    # «يسرد مع»: أي طالب نشط **من أي حلقة** — لا يُشترط أن يكونا في حلقة واحدة.
+    # نُظهر اسم حلقته في القائمة ليُميَّز بين المتشابهين.
+    partners = [{'id': r[0], 'name': r[1], 'circle': r[2] or 'قائمة الانتظار'}
+                for r in Student.objects.active()
+                .filter(circle__isnull=False, parked_at__isnull=True)
+                .order_by('circle__name', 'name')
+                .values_list('id', 'name', 'circle__name')]
 
     overview = _circles_overview()      # بطاقات الحلقات + الإحصائيات (كانت في تبويب «الحلقات»)
     return render(request, 'halaqat/recitation.html', {
@@ -3675,7 +3692,29 @@ def recitation_add(request, student_id):
         return JsonResponse(_recitation_payload(student, _parse_iso(request.POST.get('ctx_date'))))
     if uid:
         data['notes'] = ('[uid:' + uid + '] ' + data.get('notes', ''))[:255]
-    Recitation.objects.create(student=student, circle=student.circle, **data)
+
+    partner = data.get('partner')
+    data['partner_role'] = 'reciter' if partner else ''
+    with transaction.atomic():
+        rec = Recitation.objects.create(student=student, circle=student.circle, **data)
+        # السرد يُسجَّل **للطالبين**: للطالب سجلٌ بصفته سارداً، وللطالب الآخر سجلٌ بصفته
+        # مُسرداً له — فيظهر في تاريخ كلٍّ منهما أنه سرد مع الآخر.
+        # (لا يُنشأ للزميل سجل إذا كانت هذه مراجعةً/تكراراً لعملية سابقة بنفس uid.)
+        if partner:
+            twin_notes = f'سرد مع {student.name}'[:255]
+            twin = Recitation.objects.create(
+                student=partner, circle=partner.circle,
+                date=data['date'], kind=data['kind'], grade=data.get('grade', ''),
+                mode=data['mode'], from_page=data['from_page'], to_page=data['to_page'],
+                surah=data.get('surah'),
+                from_surah=data['from_surah'], from_ayah=data['from_ayah'],
+                to_surah=data['to_surah'], to_ayah=data['to_ayah'],
+                partner=student, partner_name=student.name[:150],
+                partner_role='listener', notes=twin_notes,
+            )
+            rec.pair_sibling_id, twin.pair_sibling_id = twin.pk, rec.pk
+            rec.save(update_fields=['pair_sibling'])
+            twin.save(update_fields=['pair_sibling'])
     return JsonResponse(_recitation_payload(student, _parse_iso(request.POST.get('ctx_date'))))
 
 
@@ -3986,3 +4025,97 @@ def waiting_student_move(request):
     return JsonResponse({'ok': True, 'student_id': student.id, 'circle_id': circle.id,
                          'circle_name': circle.name,
                          'total_waiting': Student.objects.waiting().count()})
+
+
+# ── تصدير لوحة الفرز: ورقة «كامل الحلقات» PDF وجدول Excel ──────────────────
+def _sort_export_data():
+    """يبني بيانات التصدير من نفس مصادر لوحة الفرز (حلقات + انتظار + مفصولون)."""
+    from .quran import page_of
+    from django.db.models import Max
+
+    circles = cache_utils.circles()
+    last = {}
+    for sid, date, to_page, ts, ta in (Recitation.objects.order_by()
+            .values_list('student_id', 'date', 'to_page', 'to_surah', 'to_ayah')):
+        cur = last.get(sid)
+        if cur is None or date > cur[0]:
+            last[sid] = (date, to_page, ts, ta)
+
+    today = timezone.localdate()
+    active = (Student.objects.active()
+              .filter(parked_at__isnull=True, circle__isnull=False)
+              .select_related('circle')
+              .order_by('circle__display_order', 'circle__name', 'name'))
+    by_circle = {}
+    for s in active:
+        rec = last.get(s.id)
+        page = None
+        if rec:
+            try:
+                page = rec[1] or page_of(rec[2], rec[3])
+            except Exception:
+                page = rec[1]
+        by_circle.setdefault(s.circle_id, []).append({
+            'name': s.name,
+            'page': page,
+            'birth_year': s.birth_date.year if s.birth_date else None,
+            'state': '' if rec else 'لم يُسمَّع بعد',
+        })
+
+    circle_rows = []
+    for c in Circle.objects.select_related('teacher', 'substitute_teacher') \
+            .order_by('display_order', 'name'):
+        students = by_circle.get(c.id, [])
+        teacher = c.teacher_on(today)
+        circle_rows.append({
+            'name': c.name,
+            'teacher': teacher.name if teacher else '',
+            'count': len(students),
+            'students': students,
+        })
+
+    waiting = [{'name': s.name, 'since': (timezone.localtime(s.waiting_since).date().isoformat()
+                                          if s.waiting_since else ''),
+                'phone': s.phone or '', 'notes': s.notes or ''}
+               for s in Student.objects.waiting().order_by('waiting_since', 'name')]
+
+    withdrawn = []
+    for s in Student.objects.withdrawn().order_by('-withdrawn_at', 'name'):
+        withdrawn.append({
+            'name': s.name,
+            'since': timezone.localtime(s.withdrawn_at).date().isoformat() if s.withdrawn_at else '',
+            'attendance': s.attendance_records.count(),
+        })
+
+    return {
+        'circles': circle_rows,
+        'waiting': waiting,
+        'withdrawn': withdrawn,
+        'total': active.count(),
+        'date': today,
+    }
+
+
+@login_required
+def sort_students_export(request, fmt):
+    """تنزيل لوحة الفرز كاملة: pdf («كامل الحلقات») أو xlsx (جدول)."""
+    from urllib.parse import quote
+    data = _sort_export_data()
+    stamp = timezone.localdate().strftime('%Y-%m-%d')
+    if fmt == 'pdf':
+        from .pdf_reports import build_sort_pdf
+        content, ctype, ext = build_sort_pdf(data), 'application/pdf', 'pdf'
+        name = 'كامل الحلقات'
+    elif fmt in ('xlsx', 'excel'):
+        from .pdf_reports import sort_xlsx
+        content = sort_xlsx(data)
+        ctype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        ext, name = 'xlsx', 'جدول الحلقات'
+    else:
+        return JsonResponse({'ok': False, 'error': 'صيغة غير مدعومة'}, status=400)
+
+    _log_admin_action(request, f'⬇️ تصدير لوحة الفرز ({ext})')
+    resp = HttpResponse(content, content_type=ctype)
+    resp['Content-Disposition'] = (f'attachment; filename="sort_{stamp}.{ext}"; '
+                                   f"filename*=UTF-8''{quote(name)}_{stamp}.{ext}")
+    return resp

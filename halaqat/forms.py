@@ -50,18 +50,21 @@ class CircleForm(forms.ModelForm):
 
 
 class StudentForm(forms.ModelForm):
+    """إضافة طالب: الحلقة اختيارية — تركها فارغة (أو اختيار «قائمة الانتظار») يُسجّله
+    بلا حلقة، فلا تُسجَّل له سجلات حضور ولا غياب حتى يُسند إلى حلقة."""
     class Meta:
         model = Student
         fields = ['name', 'circle', 'birth_date', 'phone', 'notes']
         labels = {
             'name': 'اسم الطالب',
-            'circle': 'الحلقة',
+            'circle': 'الحلقة (اتركها فارغة لقائمة الانتظار)',
             'birth_date': 'تاريخ الميلاد',
             'phone': 'رقم الهاتف',
             'notes': 'ملاحظات',
         }
         widgets = {
             'name': forms.TextInput(attrs={'placeholder': 'الاسم الكامل'}),
+            'circle': forms.Select(attrs={'required': False}),
             'birth_date': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
             'phone': forms.TextInput(attrs={'placeholder': 'رقم الهاتف (اختياري)'}),
             'notes': forms.TextInput(attrs={'placeholder': 'رقم ولي الأمر، ملاحظات... (اختياري)'}),

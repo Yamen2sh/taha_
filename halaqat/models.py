@@ -497,13 +497,25 @@ class Recitation(models.Model):
     to_surah = models.PositiveSmallIntegerField('إلى سورة', null=True, blank=True)
     to_ayah = models.PositiveSmallIntegerField('إلى آية', null=True, blank=True)
     grade = models.CharField('التقدير', max_length=12, choices=GRADE_CHOICES, blank=True, default='')
-    # «سرد مع طالب»: يسمّع الطالب سرداً بين يدَي طالب آخر. يُحفظ الاسم وقت التسميع أيضاً
-    # (partner_name) حتى يبقى السجل صحيحاً لو حُذف الطالب المشارك أو انتقل.
+    # «سرد مع طالب»: يسمّع الطالب سرداً بين يدَي طالب آخر — من أي حلقة، لا يُشترط أن يكونا
+    # في حلقة واحدة. السرد يُسجَّل **للطالبين**: سجل لكل واحد، كلٌّ منهما يعرف رفيقه،
+    # وله دورٌ (سارد/مُسرد له) وتقدير مستقل. يُحفظ الاسم وقت التسميع أيضاً (partner_name)
+    # حتى يبقى السجل صحيحاً لو حُذف الطالب الآخر أو انتقل.
     partner = models.ForeignKey(
         Student, verbose_name='يسرد مع الطالب', null=True, blank=True,
         on_delete=models.SET_NULL, related_name='sabq_recitations',
     )
     partner_name = models.CharField('اسم الطالب المشارك (وقت التسميع)', max_length=150, blank=True, default='')
+    # دور صاحب هذا السجل في السرد: هو الذي يسرد (reciter) أو الذي يُسرد له (listener).
+    partner_role = models.CharField(
+        'الدور في السرد', max_length=10, blank=True, default='',
+        choices=[('reciter', 'سارد'), ('listener', 'مُسرد له')],
+    )
+    # السجل النظير الذي أُنشئ للطالب الآخر في نفس عملية السرد (يجمع الشقّين معاً).
+    pair_sibling = models.ForeignKey(
+        'self', verbose_name='السجل النظير', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='pair_twins',
+    )
     notes = models.CharField('ملاحظات', max_length=255, blank=True, default='')
     created_at = models.DateTimeField('وقت التسجيل', auto_now_add=True)
 

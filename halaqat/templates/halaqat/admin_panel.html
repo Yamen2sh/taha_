@@ -52,8 +52,10 @@
         {{ student_form.name }}
       </div>
       <div class="field">
-        <label for="{{ student_form.circle.id_for_label }}">الحلقة</label>
+        <label for="{{ student_form.circle.id_for_label }}">{{ student_form.circle.label }}</label>
         {{ student_form.circle }}
+        <p class="field-hint">اتركها فارغة ليُسجَّل في <b>قائمة الانتظار</b>: تُحفظ بياناته كاملة،
+          ولا تُسجَّل له سجلات حضور أو غياب حتى تُسنده إلى حلقة من لوحة الفرز.</p>
       </div>
       <div class="field">
         <label for="{{ student_form.birth_date.id_for_label }}">تاريخ الميلاد (اختياري — لحساب العمر)</label>

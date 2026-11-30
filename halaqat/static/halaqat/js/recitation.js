@@ -232,7 +232,7 @@
     const keep = sel.value;
     sel.innerHTML = '<option value="">— بدون —</option>' + PARTNERS
       .filter(p => String(p.id) !== me)
-      .map(p => `<option value="${p.id}">${esc(p.name)}${p.last_page ? ' — ص ' + p.last_page : ''}</option>`)
+      .map(p => `<option value="${p.id}">${esc(p.name)}${p.circle ? ' — ' + esc(p.circle) : ''}</option>`)
       .join('');
     if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
   }
@@ -321,7 +321,7 @@
     $('rc-history').innerHTML = h.length ? h.map(x => `
       <div class="rc-h" data-id="${x.id}">
         <div class="rc-h-main"><b>${esc(fmtItem(x))}</b> <span class="rc-h-n">${x.pages ? x.pages + ' صفحة' : (x.ayahs + ' آية')}</span></div>
-        <div class="rc-h-meta">${esc(x.date_display)} · ${agoText(x.days_ago)} · ${esc(x.kind_display)}${x.grade_display ? ' · ' + esc(x.grade_display) : ''}${x.partner_name ? ' · 🗣 مع ' + esc(x.partner_name) : ''}</div>
+        <div class="rc-h-meta">${esc(x.date_display)} · ${agoText(x.days_ago)} · ${esc(x.kind_display)}${x.grade_display ? ' · ' + esc(x.grade_display) : ''}${x.partner_name ? ' · 🗣 ' + (x.partner_role === 'listener' ? 'سرد له ' : 'سرد مع ') + esc(x.partner_name) : ''}</div>
         ${x.notes ? `<div class="rc-h-notes">${esc(x.notes)}</div>` : ''}
         <div class="rc-h-actions">
           <button type="button" class="qs-btn" data-edit="${x.id}">✏️ تعديل</button>
