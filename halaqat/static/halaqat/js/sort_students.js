@@ -39,13 +39,15 @@
     }).then(r => r.json());
 
   // «حاوية» = أي عمود قابل للإفلات: حلقة (.dn-col) أو الحاوية الفارغة (.dn-park)
-  const COL_SEL = '.dn-col, .dn-park';
+  const COL_SEL = '.dn-col, .dn-park, .dn-wait';
   const cols = () => [...board.querySelectorAll(COL_SEL)];
-  const colById = id => board.querySelector('[data-circle="' + id + '"].dn-col, [data-circle="' + id + '"].dn-park');
+  const colById = id => board.querySelector('[data-circle="' + id + '"].dn-col, [data-circle="' + id + '"].dn-park, [data-circle="' + id + '"].dn-wait');
   const listOf = col => col.querySelector('[data-list]');
   const nameOf = col => col.dataset.name;
   const stdName = card => card.dataset.name;
   const isPark = col => col.dataset.circle === 'park';
+  // قائمة الانتظار: تُرسل كـ circle_id='waiting' (بلا حلقة، بلا سجلات حضور)
+  const isWait = col => col && col.dataset.circle === 'waiting';
   const isTeacherCard = el => !!el && (el.classList.contains('dn-teacher-card') || el.dataset.teacher);
   const isStudentCard = el => !!el && (el.classList.contains('dn-card') || el.dataset.student);
   let parked = parseInt(board.dataset.parkedCount, 10) || 0;
@@ -169,9 +171,11 @@
     insertSorted(listOf(toCol), card);
     recount(fromCol); recount(toCol);
     card.classList.toggle('dn-card-park', toIsPark);
+    card.classList.toggle('dn-card-wait', isWait(toCol));
     card.classList.add('is-saving');
     try {
-      const data = await post(MOVE_URL, { student_id: id, circle_id: toIsPark ? 'park' : toCol.dataset.circle },
+      const targetId = isWait(toCol) ? 'waiting' : (toIsPark ? 'park' : toCol.dataset.circle);
+      const data = await post(MOVE_URL, { student_id: id, circle_id: targetId },
         { label: 'نقل طالب', key: 'move:' + id });
       if (!isUndo) {
         undoStack.push({ id, name: stdName(card), fromCircle: fromCol.dataset.circle, fromName: nameOf(fromCol) });
@@ -182,7 +186,9 @@
       setTimeout(() => card.classList.remove('flash'), 1500);
       // أظهر البطاقة في مكانها الجديد (الحاوية قد تحتاج تمريراً داخلياً)
       try { card.scrollIntoView({ block: 'nearest' }); } catch (e) { /* غير مدعوم */ }
-      const verb = toIsPark ? 'وُضع في الحاوية الفارغة' : `${isUndo ? 'أُعيد' : 'نُقل'} إلى ${nameOf(toCol)}`;
+      const verb = isWait(toCol) ? 'رجع إلى قائمة الانتظار'
+        : toIsPark ? 'وُضع في الحاوية الفارغة'
+        : `${isUndo ? 'أُعيد' : 'نُقل'} إلى ${nameOf(toCol)}`;
       const msg = `✅ «${stdName(card)}» ${verb}`;
       setStatus(data.queued ? '📴 ' + msg + ' — سيُرسل عند رجوع الاتصال' : msg);
       toast(msg, 'success');
@@ -197,6 +203,7 @@
       insertSorted(listOf(fromCol), card);
       recount(fromCol); recount(toCol);
       card.classList.toggle('dn-card-park', fromIsPark);
+      card.classList.toggle('dn-card-wait', isWait(fromCol));
       toast('❌ ' + e.message, 'error');
       setStatus('❌ ' + e.message);
       return false;
@@ -527,6 +534,12 @@
     const tBtn = e.target.closest('[data-add-teacher]');
     if (tBtn) {
       inlineAdd(tBtn, { kind: 'teacher', label: 'اسم الأستاذ/الكادر…' });
+      return;
+    }
+    // «قائمة الانتظار»: تسجيل طالب بلا حلقة من داخل عمودها
+    const wBtn = e.target.closest('[data-add-hero]');
+    if (wBtn) {
+      inlineAdd(wBtn, { kind: 'student', label: 'اسم الطالب…', circleId: 'waiting' });
     }
   });
 
@@ -579,9 +592,15 @@
   }
 
   function addStudentCard(s, circleId) {
-    const col = colById(circleId === 'park' ? 'park' : circleId);
+    const col = colById(circleId === 'park' ? 'park' : circleId) || colById('waiting');
     if (!col) return;
     const card = studentCardEl(s);
+    // بطاقة قائمة الانتظار: بلا حلقة ولا نسبة حضور — تظهر بوسم ⏳ فقط
+    if (isWait(col) || s.waiting) {
+      card.classList.add('dn-card-wait');
+      card.classList.remove('dn-card-park');
+      card.dataset.circle = 'waiting';
+    }
     insertSorted(listOf(col), card);
     recount(col);
     if (s.last_page) { /* وسم جاهز */ }

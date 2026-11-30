@@ -148,7 +148,7 @@
               <span class="rc-ago">{% if r.last_days_ago == 0 %}اليوم{% elif r.last_days_ago == 1 %}أمس{% else %}قبل {{ r.last_days_ago }} يوماً{% endif %}</span>
             {% else %}<span class="rc-none">لم يُسمَّع بعد</span>{% endif %}
           </div>
-          <div class="rc-day" data-day>{% for it in r.items %}<span class="rc-chip{% if it.kind == 'review' %} review{% endif %}">{{ it.range_display }}{% if it.grade %} · {{ it.get_grade_display }}{% endif %}</span>{% endfor %}</div>
+          <div class="rc-day" data-day>{% for it in r.items %}<span class="rc-chip{% if it.kind == 'review' %} review{% elif it.kind == 'reading' %} reading{% endif %}">{{ it.range_display }}{% if it.grade %} · {{ it.get_grade_display }}{% endif %}</span>{% endfor %}</div>
         </div>
       </div>
 
@@ -247,9 +247,21 @@
         </div>
       </div>
 
+      <div class="rc-hint" id="rc-new-hint" hidden></div>
+
       <div class="rc-quick">
         <button type="button" class="qs-btn" id="rc-continue" hidden>▶ تكملة من آخر صفحة</button>
         <button type="button" class="qs-btn" id="rc-page-only">صفحة واحدة فقط</button>
+      </div>
+
+      {# «يسرد مع الطالب»: طالب آخر من الحلقة — قائمة قابلة للبحث #}
+      <div class="rc-partner" id="rc-partner-row" hidden>
+        <span class="rc-lbl">🗣 يسرد مع</span>
+        <input type="search" id="rc-partner-q" placeholder="ابحث باسم الطالب…" autocomplete="off"
+               aria-label="ابحث عن الطالب الذي يسرد معه">
+        <select id="rc-partner" aria-label="يسرد مع الطالب">
+          <option value="">— بدون —</option>
+        </select>
       </div>
       <div class="rc-preview" id="rc-preview"></div>
 
@@ -281,6 +293,8 @@
      data-info-url="{% url 'recitation_student_info' 0 %}" data-add-url="{% url 'recitation_add' 0 %}"
      data-update-url="{% url 'recitation_update' 0 %}" data-delete-url="{% url 'recitation_delete' 0 %}"></div>
 {{ circle_rows_json|json_script:"circle-rows-data" }}
+{{ partners|json_script:"rc-partners-data" }}
+{{ unrecited_first|json_script:"rc-unrecited-data" }}
 <script>
 /* حفظ قائمة طلاب الحلقة محلياً: تُعرض الأسماء والوسوم فوراً ولو انقطع الاتصال */
 document.addEventListener('DOMContentLoaded', function () {
@@ -294,7 +308,7 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 <script src="{% static 'halaqat/js/search.js' %}?v=2"></script>
 <script src="{% static 'halaqat/js/quran_pages.js' %}?v=1"></script>
-<script src="{% static 'halaqat/js/recitation.js' %}?v=2"></script>
+<script src="{% static 'halaqat/js/recitation.js' %}?v=3"></script>
 <script src="{% static 'halaqat/js/attendance.js' %}?v=5"></script>
 {% endif %}
 {% endblock %}
