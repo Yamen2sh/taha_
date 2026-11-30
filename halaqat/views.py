@@ -3033,19 +3033,26 @@ def sort_students_page(request):
     sabr_counts = dict(Sabr.objects.order_by().values('student_id')
                        .annotate(n=Count('id')).values_list('student_id', 'n'))
 
-    by_circle, parked = {c.id: [] for c in circles}, []
+    by_circle, parked, waiting = {c.id: [] for c in circles}, [], []
     total = 0
-    for sid, name, cid, birth, parked_at, joined in (Student.objects.active().order_by('name')
-            .values_list('id', 'name', 'circle_id', 'birth_date', 'parked_at', 'joined_at')):
+    for sid, name, cid, birth, parked_at, joined, waiting_since in (
+            Student.objects.active().order_by('name')
+            .values_list('id', 'name', 'circle_id', 'birth_date', 'parked_at', 'joined_at', 'waiting_since')):
         rec = last.get(sid)
+        # بلا حلقة وغير موقوف = قائمة الانتظار: مسجَّل بكل بياناته ولا سجلات حضور/غياب له.
+        is_waiting = cid is None and parked_at is None
         card = {'id': sid, 'name': name,
                 'last_page': (rec[2] or page_of(rec[3], rec[4])) if rec else None,
                 'birth_year': birth.year if birth else None,
                 'parked': parked_at is not None,
+                'waiting': is_waiting,
+                'waiting_since': waiting_since,
                 'sabr': sabr_of(sid),
                 'grade': grade_of(sid)}
         total += 1
-        if parked_at is not None:
+        if is_waiting:
+            waiting.append(card)
+        elif parked_at is not None:
             parked.append(card)
         else:
             by_circle.setdefault(cid, []).append(card)
@@ -3071,8 +3078,10 @@ def sort_students_page(request):
         'parked': parked,
         'teachers': board_teachers,
         'free_teachers': free_teachers_cards,
+        'waiting': waiting,
         'total_students': total,
         'total_parked': len(parked),
+        'total_waiting': len(waiting),
         'today': today,
         'active_nav': 'admin',
     })
@@ -3094,6 +3103,26 @@ def sort_students_move(request):
     old = student.circle
     parking = target_raw in ('park', '0', '')
 
+    was_waiting = student.is_waiting
+
+    # ↪ إلى قائمة الانتظار: يُرفع من حلقته ويصبح بلا حلقة — ولا سجلات حضور جديدة له.
+    if target_raw == 'waiting':
+        Student.objects.filter(pk=student.id).update(
+            circle=None, parked_at=None,
+            waiting_since=student.waiting_since or timezone.now(),
+            updated_at=timezone.now())
+        _log_student_move(request, f'{student.name}: إلى قائمة الانتظار (من «{old.name if old else "بلا حلقة"}»)')
+        return JsonResponse({
+            'ok': True,
+            'student': {'id': student.id, 'name': student.name},
+            'from': {'id': old.id if old else 'waiting', 'name': old.name if old else 'قائمة الانتظار',
+                     'count': Student.objects.in_circles().filter(circle_id=old.id).count() if old else 0},
+            'to': {'id': 'waiting', 'name': 'قائمة الانتظار',
+                   'count': Student.objects.waiting().count()},
+            'waiting_count': Student.objects.waiting().count(),
+            'parked_count': Student.objects.filter(parked_at__isnull=False).count(),
+        })
+
     if parking:
         if student.parked_at is None:
             student.parked_at = timezone.now()
@@ -3107,21 +3136,40 @@ def sort_students_move(request):
             return JsonResponse({'ok': False, 'error': 'بيانات غير صالحة'}, status=400)
         target = get_object_or_404(Circle, pk=target_id)
         target_name = target.name
-        changed = old.id != target.id or student.parked_at is not None
-        student.circle = target
-        student.parked_at = None
+        changed = (old is None) or old.id != target.id or student.parked_at is not None
+        if was_waiting:
+            # من قائمة الانتظار إلى حلقة: تبدأ سجلات الحضور من اليوم، ولا سجل قبلها.
+            student.join_circle(target)
+        else:
+            student.circle = target
+            student.parked_at = None
+            if changed:
+                student.save(update_fields=['circle', 'parked_at', 'updated_at'])
         if changed:
-            student.save(update_fields=['circle', 'parked_at', 'updated_at'])
-            _log_student_move(request, f'{student.name}: «{old.name}» ← «{target.name}»')
+            _log_student_move(request, (f'{student.name}: من قائمة الانتظار إلى «{target.name}»'
+                                        if was_waiting
+                                        else f'{student.name}: «{old.name}» ← «{target.name}»'))
+        if was_waiting:
+            waiting_left = Student.objects.waiting().count()
+            counts = dict(Student.objects.active().filter(circle_id=target_id, parked_at__isnull=True)
+                          .values('circle_id').annotate(n=Count('id')).values_list('circle_id', 'n'))
+            return JsonResponse({
+                'ok': True, 'waiting_left': waiting_left,
+                'student': {'id': student.id, 'name': student.name},
+                'from': {'id': 'waiting', 'name': 'قائمة الانتظار', 'count': waiting_left},
+                'to': {'id': target_id, 'name': target_name, 'count': counts.get(target_id, 0)},
+                'parked_count': Student.objects.filter(parked_at__isnull=False).count(),
+            })
 
-    count_ids = {old.id} if parking else {old.id, target_id}
+    count_ids = {c for c in ({old.id} if parking else {old.id, target_id}) if c}
     counts = dict(Student.objects.active().filter(circle_id__in=count_ids, parked_at__isnull=True)
                   .values('circle_id').annotate(n=Count('id')).values_list('circle_id', 'n'))
     parked_count = Student.objects.filter(parked_at__isnull=False).count()
     return JsonResponse({
         'ok': True,
         'student': {'id': student.id, 'name': student.name},
-        'from': {'id': old.id, 'name': old.name, 'count': counts.get(old.id, 0)},
+        'from': {'id': old.id if old else 'waiting', 'name': old.name if old else 'قائمة الانتظار',
+                 'count': counts.get(old.id, 0) if old else 0},
         'to': {'id': target_id, 'name': target_name,
                'count': parked_count if parking else counts.get(target_id, 0)},
         'parked_count': parked_count,
@@ -3169,6 +3217,19 @@ def sort_students_add(request):
             return JsonResponse({'ok': False, 'error': 'اختر الحلقة'}, status=400)
         birth = _parse_iso((request.POST.get('birth_date') or '').strip())
         # الحاوية الفارغة تحتاج حلقة مرجعية (الحقل إلزامي) — نستخدم أول حلقة مع وضع الطالب «مؤقتاً»
+        # «قائمة الانتظار»: يُسجَّل بلا حلقة إطلاقاً (لا حاجة لأي حلقة موجودة).
+        waiting = (request.POST.get('circle_id') or '').strip() == 'waiting'
+        if waiting:
+            student = Student.objects.create(
+                name=name[:150], circle=None, birth_date=birth,
+                waiting_since=timezone.now(),
+            )
+            _log_admin_action(request, '⏳ تسجيل في قائمة الانتظار: ' + student.name)
+            return JsonResponse({'ok': True, 'student': {
+                'id': student.id, 'name': student.name, 'last_page': None,
+                'birth_year': birth.year if birth else None, 'parked': False,
+                'waiting': True, 'circle_id': 'waiting',
+            }})
         holder = circle or Circle.objects.order_by('display_order', 'id').first()
         if holder is None:
             return JsonResponse({'ok': False, 'error': 'أضف حلقة أولاً (لا توجد أي حلقة)'}, status=400)
@@ -3341,6 +3402,7 @@ def _recitation_item(r, today):
         'to_surah': r.to_surah, 'to_ayah': r.to_ayah,
         'range': r.range_display, 'ayahs': r.ayah_count,
         'grade': r.grade, 'grade_display': r.get_grade_display() if r.grade else '',
+        'partner_id': r.partner_id, 'partner_name': r.partner_name,
         'notes': r.notes_display,
     }
 
@@ -3357,6 +3419,7 @@ def _recitation_payload(student, on_date=None):
                     'circle': student.circle.name if student.circle else 'بلا حلقة', 'circle_id': student.circle_id},
         'history': items,
         'last': items[0] if items else None,
+        'last_new_page': _last_recited_page(student),   # لأول صفحة غير مسمّعة
         'total': qs.count(),
     }
     if on_date:
@@ -3364,7 +3427,18 @@ def _recitation_payload(student, on_date=None):
     return payload
 
 
-def _parse_recitation_post(request):
+def _last_recited_page(student):
+    """
+    آخر صفحة وصلها الطالب في **حفظه** (يتجاهل المراجعة والقراءة على الحاضر)،
+    فمنها يُحسب أول صفحة غير مسمّعة للحفظ الجديد. None إن لم يحفظ شيئاً بعد.
+    """
+    from django.db.models import Max
+    last = (student.recitations.filter(kind='new')
+            .aggregate(m=Max('to_page')).get('m'))
+    return last or None
+
+
+def _parse_recitation_post(request, student=None):
     """
     يقرأ حقول التسميع من POST ويتحقق منها. يعيد (قيم النموذج، نص الخطأ).
     طريقتان:
@@ -3392,6 +3466,10 @@ def _parse_recitation_post(request):
     if mode not in ('pages', 'surah'):
         mode = 'pages'
 
+    kind = post.get('kind') or 'new'
+    if kind not in dict(Recitation.KIND_CHOICES):
+        return None, 'نوع التسميع غير صالح'
+
     surah = None
     if mode == 'surah':
         surah = _int('surah')
@@ -3406,8 +3484,10 @@ def _parse_recitation_post(request):
         to_page = from_page
     if not from_page:
         return None, 'اختر صفحة التسميع'
+    # الصفحة الأولى قبل الأخرى حتماً: «من» يجب أن تسبق «إلى»، لا نعكس صامتين.
     if to_page < from_page:
-        from_page, to_page = to_page, from_page
+        return None, (f'«من صفحة» ({from_page}) يجب أن تكون قبل «إلى صفحة» ({to_page}) — '
+                      f'رتّب النطاق تصاعدياً')
     if not (1 <= from_page <= quran.LAST_PAGE) or not (1 <= to_page <= quran.LAST_PAGE):
         return None, f'رقم الصفحة يجب أن يكون بين 1 و{quran.LAST_PAGE}'
     if mode == 'surah':
@@ -3420,17 +3500,41 @@ def _parse_recitation_post(request):
     if err:
         return None, err
 
-    kind = post.get('kind') or 'new'
-    if kind not in dict(Recitation.KIND_CHOICES):
-        return None, 'نوع التسميع غير صالح'
+    # «الحفظ الجديد» لا يكرر ما سُمِّع: البداية بعد آخر صفحة وصلها الطالب حتماً،
+    # والنطاق تصاعدي (الصفحة الأولى قبل الأخرى). المراجعة والقراءة بلا قيد.
+    if kind == 'new' and student is not None:
+        last_end = _last_recited_page(student)
+        if last_end:
+            if from_page <= last_end:
+                return None, (f'الحفظ الجديد يبدأ بعد الصفحة المسمّعة الأخيرة ({last_end}) — '
+                              f'ابدأ من الصفحة {min(last_end + 1, quran.LAST_PAGE)} فما بعدها')
+            if from_page > last_end + 1:
+                return None, (f'لا تتخطَّ صفحة: التالية للحفظ بعد الصفحة {last_end} هي '
+                              f'{min(last_end + 1, quran.LAST_PAGE)}')
+
     grade = post.get('grade') or ''
     if grade and grade not in dict(Recitation.GRADE_CHOICES):
         return None, 'التقدير غير صالح'
+    # «يسرد مع الطالب»: طالب آخر من نفس الحلقة (اختياري). يُحفظ اسمه وقت التسميع.
+    partner = None
+    partner_name = ''
+    raw_partner = (post.get('partner_id') or '').strip()
+    if raw_partner:
+        pid = _pk_or_none(raw_partner)
+        if pid:
+            partner = Student.objects.filter(pk=pid).first()
+            if partner is None:
+                return None, 'الطالب المشارك في السرد غير موجود'
+            if student is not None and partner.id == student.id:
+                return None, 'لا يمكن أن يسرد الطالب مع نفسه — اختر طالباً آخر'
+            partner_name = partner.name[:150]
+
     return {
         'date': d, 'kind': kind, 'grade': grade, 'mode': mode,
         'from_page': from_page, 'to_page': to_page,
         'surah': surah if mode == 'surah' else None,
         'from_surah': fs, 'from_ayah': fa, 'to_surah': ts, 'to_ayah': ta,
+        'partner': partner, 'partner_name': partner_name,
         'notes': (post.get('notes') or '').strip()[:255],
     }, None
 
@@ -3508,6 +3612,19 @@ def recitation_page(request):
         ta = TeacherAttendance.objects.filter(teacher=day_teacher, circle_id=circle['id'], date=selected_date).first()
         teacher_status = ta.status if ta else ''
 
+    # أول صفحة غير مسمّعة لكل طالب: من آخر صفحة في **حفظه** (المراجعة لا تُحسب)،
+    # فلا يُدخل في «حفظ جديد» صفحة سمّعها سابقاً.
+    last_new = dict(Recitation.objects.filter(student_id__in=ids, kind='new')
+                    .order_by().values('student_id').annotate(m=Max('to_page'))
+                    .values_list('student_id', 'm')) if ids else {}
+    unrecited = {}
+    for sid, m in last_new.items():
+        unrecited[sid] = min(quran.LAST_PAGE, (m or 0) + 1)
+
+    # زملاء الحلقة: قائمة «يسرد مع الطالب» (طالب آخر في نفس الحلقة)
+    partners = [{'id': st.id, 'name': st.name, 'last_page': (last_by.get(st.id).last_page
+                if last_by.get(st.id) else None)} for st in students]
+
     overview = _circles_overview()      # بطاقات الحلقات + الإحصائيات (كانت في تبويب «الحلقات»)
     return render(request, 'halaqat/recitation.html', {
         'active_nav': 'recitation',
@@ -3529,6 +3646,8 @@ def recitation_page(request):
                               'birth': r['birth_date'].isoformat() if r['birth_date'] else None,
                               'last_on': r['last'].date.isoformat() if r['last'] else None}
                              for r in rows],
+        'unrecited_first': unrecited,
+        'partners': partners,
         'last_page': quran.LAST_PAGE,
         'surah_mode_first': quran.SURAH_MODE_FIRST,
         'surah_choices': quran.surah_choices_for_js(),
@@ -3547,7 +3666,7 @@ def recitation_student_info(request, student_id):
 @require_POST
 def recitation_add(request, student_id):
     student = get_object_or_404(Student.objects.select_related('circle'), pk=student_id)
-    data, err = _parse_recitation_post(request)
+    data, err = _parse_recitation_post(request, student=student)
     if err:
         return JsonResponse({'ok': False, 'error': err}, status=400)
     # منع التكرار عند إعادة إرسال العمليات المحفوظة دون اتصال (client_uid يصنعه المتصفح)
@@ -3755,12 +3874,24 @@ def withdrawn_students_page(request):
             'withdrawn_on': timezone.localtime(s.withdrawn_at).date() if s.withdrawn_at else None,
         })
 
+    # قائمة الانتظار: مسجَّلون بكل بياناتهم، بلا حلقة، ولا سجلات حضور/غياب لهم.
+    waiting_qs = Student.objects.waiting().order_by('waiting_since', 'name')
+    if q:
+        waiting_qs = waiting_qs.filter(name__icontains=q)
+    waiting_rows = [{'student': w,
+                     'since': timezone.localtime(w.waiting_since).date() if w.waiting_since else None,
+                     'birth_date': w.birth_date, 'phone': w.phone, 'notes': w.notes}
+                    for w in waiting_qs]
+
     return render(request, 'halaqat/withdrawn_students.html', {
         'rows': rows,
+        'waiting_rows': waiting_rows,
         'circles': cache_utils.circles(),
         'q': q,
         'total': len(rows),
         'all_withdrawn': Student.objects.withdrawn().count(),
+        'total_waiting': Student.objects.waiting().count(),
+        'withdrawn_url': reverse('withdrawn_students'),
         'active_nav': 'admin',
     })
 
@@ -3796,3 +3927,62 @@ def withdrawn_student_reinstate(request):
     )
     return JsonResponse({'ok': True, 'student_id': student.id,
                          'circle_id': 'park' if park else circle.id})
+
+
+# ── قائمة الانتظار: تسجيل طالب بكل بياناته قبل إسناده لحلقة ──────────────────
+@login_required
+@require_POST
+def waiting_student_add(request):
+    """
+    تسجيل طالب في **قائمة الانتظار**: كل بياناته (الاسم، الهاتف، تاريخ الميلاد، ملاحظات)
+    تُحفظ، لكنه بلا حلقة — فلا سجلات حضور ولا غياب، ولا يظهر مع الحلقات.
+    يُسحب إلى حلقة من لوحة الفرز، أو يُفصل، أو يُعاد إلى القائمة.
+    """
+    name = (request.POST.get('name') or '').strip()[:150]
+    if not name:
+        return JsonResponse({'ok': False, 'error': 'اسم الطالب مطلوب'}, status=400)
+
+    birth = _parse_iso((request.POST.get('birth_date') or '').strip())
+    if (request.POST.get('birth_date') or '').strip() and birth is None:
+        return JsonResponse({'ok': False, 'error': 'تاريخ الميلاد غير صالح'}, status=400)
+
+    student = Student.objects.create(
+        name=name,
+        phone=(request.POST.get('phone') or '').strip()[:20],
+        notes=(request.POST.get('notes') or '').strip()[:255],
+        birth_date=birth,
+        circle=None,
+        waiting_since=timezone.now(),
+    )
+    _log_admin_action(request, f'⏳ تسجيل في قائمة الانتظار: {name}')
+    return JsonResponse({'ok': True, 'student': {
+        'id': student.id, 'name': student.name,
+        'birth_date': birth.isoformat() if birth else None,
+        'phone': student.phone, 'notes': student.notes,
+        'waiting_since': timezone.localtime(student.waiting_since).date().isoformat(),
+        'waiting': True,
+    }, 'total_waiting': Student.objects.waiting().count()})
+
+
+@login_required
+@require_POST
+def waiting_student_move(request):
+    """
+    من قائمة الانتظار إلى حلقة: أول سجل حضور له يبدأ من يوم الانضمام (لا سجلات سابقة).
+      student_id + circle_id
+    """
+    student = Student.objects.filter(pk=_pk_or_none(request.POST.get('student_id')),
+                                     withdrawn_at__isnull=True).first()
+    if not student:
+        return JsonResponse({'ok': False, 'error': 'طالب غير موجود'}, status=404)
+    circle = Circle.objects.filter(pk=_pk_or_none(request.POST.get('circle_id'))).first()
+    if not circle:
+        return JsonResponse({'ok': False, 'error': 'الحلقة غير موجودة'}, status=404)
+
+    was_waiting = student.is_waiting
+    student.join_circle(circle)
+    _log_admin_action(request, f'{"⏳→" if was_waiting else "↪"} {student.name}: '
+                               f'{"من قائمة الانتظار " if was_waiting else ""}إلى «{circle.name}»')
+    return JsonResponse({'ok': True, 'student_id': student.id, 'circle_id': circle.id,
+                         'circle_name': circle.name,
+                         'total_waiting': Student.objects.waiting().count()})

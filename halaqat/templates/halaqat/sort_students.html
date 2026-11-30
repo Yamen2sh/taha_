@@ -89,7 +89,7 @@
 <div class="dn-board" id="dn-board" data-move-url="{% url 'sort_students_move' %}"
   data-add-url="{% url 'sort_students_add' %}" data-teacher-move-url="{% url 'sort_students_teacher_move' %}"
   data-delete-url="{% url 'sort_students_delete' %}" data-circle-info-url="{% url 'sort_students_circle_info' %}"
-  data-parked-count="{{ total_parked }}">
+  data-parked-count="{{ total_parked }}" data-waiting-count="{{ total_waiting }}">
 
   {# ───────── الشبكة: أربع حلقات في الصف + الحاوية الفارغة عموداً خامساً ───────── #}
   <div class="dn-cols" id="dn-cols">
@@ -211,6 +211,39 @@
 
     <div class="dn-park-warn{% if not parked %} ok{% endif %}" id="dn-park-warn">
       {% if parked %}⚠️ الحاوية غير فارغة — وزّع الطلاب على الحلقات قبل مغادرة الصفحة{% else %}✅ الحاوية فارغة{% endif %}
+    </div>
+  </section>
+
+  {# ───────── قائمة الانتظار: مسجَّلون بكل بياناتهم، بلا حلقة، ولا سجلات حضور/غياب ───────── #}
+  <section class="dn-col dn-wait{% if waiting %} has-cards{% endif %}" data-circle="waiting" data-name="قائمة الانتظار">
+    <header class="dn-head">
+      <div class="dn-head-txt">
+        <div class="dn-title">⏳ قائمة الانتظار</div>
+        <div class="dn-teacher">سُجّلوا ولم يُسندوا لحلقة — لا حضور ولا غياب لهم</div>
+      </div>
+      <span class="dn-count" data-count>{{ waiting|length }}</span>
+      <button type="button" class="dn-addone" data-add-hero="waiting" title="تسجيل طالب جديد بلا حلقة">＋</button>
+    </header>
+
+    <div class="dn-list dn-wait-list" data-list>
+      {% for s in waiting %}
+      <div class="dn-card dn-card-wait" data-kind="student" data-student="{{ s.id }}" data-name="{{ s.name }}">
+        <span class="dn-grip" aria-hidden="true">⠿</span>
+        <span class="dn-wait-badge" title="مسجَّل بلا حلقة — لا سجلات حضور أو غياب">⏳</span>
+        <span class="dn-name">{{ s.name }}</span>
+        {% if s.birth_year %}<span class="mini-tag" title="سنة الميلاد">{{ s.birth_year }}</span>{% endif %}
+        <button type="button" class="dn-del" data-del-student="{{ s.id }}" data-name="{{ s.name }}"
+          title="وضع في سلة الحذف">✕</button>
+      </div>
+      {% endfor %}
+      <div class="dn-empty">اسحب طالباً هنا ليعود لقائمة الانتظار</div>
+    </div>
+
+    <div class="dn-quickadd" data-quickadd>
+      <button type="button" class="dn-quickadd-btn" data-add-hero="waiting">➕ طالب</button>
+    </div>
+    <div class="dn-park-warn ok">
+      {% if waiting %}{{ waiting|length }} في الانتظار — اسحبهم إلى حلقة عند إسنادهم{% else %}لا أحد في الانتظار{% endif %}
     </div>
   </section>
 </div>

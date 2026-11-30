@@ -80,6 +80,9 @@ urlpatterns = [
     # ── المفصولون: سجلات محفوظة يمكن إعادتها إلى حلقة ──
     path('admin-panel/withdrawn/', views.withdrawn_students_page, name='withdrawn_students'),
     path('admin-panel/withdrawn/reinstate/', views.withdrawn_student_reinstate, name='withdrawn_student_reinstate'),
+    # ── قائمة الانتظار: تسجيل بلا حلقة (لا حضور ولا غياب) ثم الإسناد لاحقاً ──
+    path('admin-panel/waiting/add/', views.waiting_student_add, name='waiting_student_add'),
+    path('admin-panel/waiting/move/', views.waiting_student_move, name='waiting_student_move'),
 
     # ── ربط كل أستاذ بحلقته (ويسمح بربط مؤقت ليوم واحد) ──
     path('admin-panel/teacher-links/', views.teacher_links_page, name='teacher_links'),

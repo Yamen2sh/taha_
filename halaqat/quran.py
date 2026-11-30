@@ -355,3 +355,34 @@ def surah_choices_for_js():
             continue
         out.append({'n': n, 'name': name, 'ayahs': count, 'pages': surah_page_range(n)})
     return out
+
+
+# ── الصفحات غير المسمّعة (لحفظ جديد فقط) ───────────────────────────────────
+def next_page_after(surah, ayah, page=None):
+    """
+    أول صفحة **بعد** الموضع (سورة، آية). تُستخدم لمنع الحفظ الجديد من تكرار ما سُمِّع:
+    البداية المسموحة هي ما بعد آخر آية وصلها الطالب.
+    """
+    if page:
+        return min(LAST_PAGE, page + 1)
+    idx = abs_index(surah, ayah) + 1
+    if idx > TOTAL_AYAHS:
+        return None
+    s, a = _idx_to_point(idx)
+    return page_of(s, a)
+
+
+def unrecited_starts_from(page):
+    """
+    الصفحة التي يجوز أن يبدأ منها الحفظ الجديد، ≤ `page`.
+    البداية المسموحة هي التالية لآخر تسميع، فلا يُقبل رقم قبلها — فتُرفع للحدّ الأدنى.
+    """
+    if not page:
+        return 1
+    return max(1, min(LAST_PAGE, page))
+
+
+def page_sequence(first, count=None):
+    """[first, first+1, …] حتى آخر المصحف — لعرض «الصفحات غير المسمّعة»."""
+    first = max(1, min(LAST_PAGE, first or 1))
+    return list(range(first, LAST_PAGE + 1))[:count] if count else list(range(first, LAST_PAGE + 1))

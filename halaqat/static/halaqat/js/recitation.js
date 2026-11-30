@@ -24,6 +24,8 @@
   const SET_BY_N = {};
   SURAH_SETS.forEach(s => { SET_BY_N[s.n] = s; });
 
+  const PARTNERS = JSON.parse(($('rc-partners-data') || {}).textContent || '[]');
+  const UNRECITED = JSON.parse(($('rc-unrecited-data') || {}).textContent || '{}');
   const PAGE_DATE = root.dataset.date, TODAY = root.dataset.today;
   const U = {info: root.dataset.infoUrl, add: root.dataset.addUrl, update: root.dataset.updateUrl, del: root.dataset.deleteUrl};
   const urlOf = (tpl, id) => tpl.replace('/0/', '/' + id + '/');
@@ -84,8 +86,14 @@
   const segGet = el => { const b = el.querySelector('.on'); return b ? b.dataset.v : ''; };
   ['rc-kind', 'rc-grade'].forEach(id => $(id).addEventListener('click', e => {
     const b = e.target.closest('button[data-v]');
-    if (b) segSet($(id), b.dataset.v);
+    if (!b) return;
+    segSet($(id), b.dataset.v);
+    if (id === 'rc-kind') updateKindUI();
   }));
+
+  if ($('rc-partner-q')) {
+    $('rc-partner-q').addEventListener('input', e => filterPartners(e.target.value));
+  }
 
   /* ───────── الوضع: صفحات / أسماء السور ───────── */
   function setMode(m) {
@@ -207,6 +215,41 @@
     }
   }
 
+  /* أول صفحة غير مسمّعة: من آخر صفحة في **حفظه** (المراجعة لا تُحتسب) */
+  function firstUnrecited() {
+    if (!cur) return 1;
+    const v = UNRECITED[String(cur.student.id)];
+    if (v) return v;
+    const ln = cur.last_new_page;
+    return ln ? Math.min(LAST_PAGE, ln + 1) : 1;
+  }
+
+  /* نافذة السرد: طالب آخر من الحلقة، ونستثني الطالب نفسه */
+  function fillPartners() {
+    const sel = $('rc-partner');
+    if (!sel) return;
+    const me = cur ? String(cur.student.id) : '';
+    const keep = sel.value;
+    sel.innerHTML = '<option value="">— بدون —</option>' + PARTNERS
+      .filter(p => String(p.id) !== me)
+      .map(p => `<option value="${p.id}">${esc(p.name)}${p.last_page ? ' — ص ' + p.last_page : ''}</option>`)
+      .join('');
+    if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  }
+
+  /* بحث داخل قائمة السرد */
+  function filterPartners(q) {
+    const sel = $('rc-partner');
+    if (!sel) return;
+    q = (q || '').trim();
+    [...sel.options].forEach(o => {
+      if (!o.value) return;
+      o.hidden = !!q && !o.textContent.includes(q);
+    });
+    const first = [...sel.options].find(o => o.value && !o.hidden);
+    if (first && q) sel.value = first.value;
+  }
+
   /* ───────── النافذة ───────── */
   function resetForm() {
     editingId = null;
@@ -230,8 +273,39 @@
     $('rc-date').value = PAGE_DATE;
     segSet($('rc-kind'), 'new');
     segSet($('rc-grade'), '');
-    $('rc-continue').hidden = !nextPageAfterLast();
+    // «حفظ جديد» يبدأ من أول صفحة غير مسمّعة، ولا يقبل ما قبلها
+    const first = firstUnrecited();
+    $('rc-from-page').value = first;
+    $('rc-to-page').value = first;
+    $('rc-from-page').min = first;
+    $('rc-to-page').min = first;
+    if ($('rc-partner')) $('rc-partner').value = '';
+    if ($('rc-partner-q')) $('rc-partner-q').value = '';
+    fillPartners();
+    updateKindUI();
+    renderHistory();
     refresh();
+  }
+
+  /* واجهة النوع: السرد للحفظ والمراجعة، والقيد على «حفظ جديد» فقط */
+  function updateKindUI() {
+    const kind = (segGet($('rc-kind')) || 'new');
+    const first = firstUnrecited();
+    const isNew = kind === 'new';
+    ['rc-from-page', 'rc-to-page'].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      el.min = isNew ? first : 1;
+      if (isNew && el.value && parseInt(el.value, 10) < first) el.value = first;
+    });
+    if ($('rc-partner-row')) $('rc-partner-row').hidden = (kind === 'reading');
+    const hint = $('rc-new-hint');
+    if (hint) {
+      hint.hidden = !isNew;
+      hint.innerHTML = isNew
+        ? `🔒 <b>حفظ جديد</b>: يُدخل فقط ما لم يُسمَّع — تبدأ من <b>صفحة ${first}</b> وتتدرّج بلا تخطٍّ. للمراجعة أو القراءة اختر النوع أعلاه.`
+        : '';
+    }
   }
 
   function renderSheet() {
@@ -247,7 +321,7 @@
     $('rc-history').innerHTML = h.length ? h.map(x => `
       <div class="rc-h" data-id="${x.id}">
         <div class="rc-h-main"><b>${esc(fmtItem(x))}</b> <span class="rc-h-n">${x.pages ? x.pages + ' صفحة' : (x.ayahs + ' آية')}</span></div>
-        <div class="rc-h-meta">${esc(x.date_display)} · ${agoText(x.days_ago)} · ${esc(x.kind_display)}${x.grade_display ? ' · ' + esc(x.grade_display) : ''}</div>
+        <div class="rc-h-meta">${esc(x.date_display)} · ${agoText(x.days_ago)} · ${esc(x.kind_display)}${x.grade_display ? ' · ' + esc(x.grade_display) : ''}${x.partner_name ? ' · 🗣 مع ' + esc(x.partner_name) : ''}</div>
         ${x.notes ? `<div class="rc-h-notes">${esc(x.notes)}</div>` : ''}
         <div class="rc-h-actions">
           <button type="button" class="qs-btn" data-edit="${x.id}">✏️ تعديل</button>
@@ -273,6 +347,9 @@
     }
     segSet($('rc-kind'), x.kind);
     segSet($('rc-grade'), x.grade || '');
+    fillPartners();
+    if ($('rc-partner')) $('rc-partner').value = x.partner_id || '';
+    updateKindUI();
     $('rc-notes').value = x.notes || '';
     $('rc-date').value = x.date;
     refresh();
@@ -314,6 +391,11 @@
       to_page: r.to,
       ctx_date: PAGE_DATE,
     };
+    // السرد مع طالب آخر (لا يُرسل في وضع «قراءة على الحاضر»)
+    if (body.kind !== 'reading') {
+      const p = $('rc-partner') && $('rc-partner').value;
+      if (p) body.partner_id = p;
+    }
     if (!editingId) body.client_uid = (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
     if (r.mode === 'surah') body.surah = r.surah;
     const btn = $('rc-save');
@@ -358,7 +440,7 @@
     }
     if (dayBox) {
       dayBox.innerHTML = (data.day || []).map(x =>
-        `<span class="rc-chip${x.kind === 'review' ? ' review' : ''}">${esc(fmtItem(x))}${x.grade_display ? ' · ' + esc(x.grade_display) : ''}</span>`).join('');
+        `<span class="rc-chip${x.kind === 'review' ? ' review' : (x.kind === 'reading' ? ' reading' : '')}">${esc(fmtItem(x))}${x.grade_display ? ' · ' + esc(x.grade_display) : ''}</span>`).join('');
     }
     // وسم آخر صفحة مسمّعة
     const tags = row.querySelector('.rc-nameline');

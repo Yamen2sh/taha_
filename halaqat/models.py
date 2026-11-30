@@ -107,6 +107,15 @@ class StudentQuerySet(models.QuerySet):
         """الطلاب المفصولون فقط — تظهر لإعادتهم عند عودتهم."""
         return self.filter(withdrawn_at__isnull=False)
 
+    def waiting(self):
+        """قائمة الانتظار: مسجَّلون بلا حلقة ولم يُفصلوا — لا حضور ولا غياب لهم."""
+        return self.filter(withdrawn_at__isnull=True, circle__isnull=True, parked_at__isnull=True)
+
+    def in_circles(self):
+        """الطلاب الموزَّعون فعلاً على حلقات (لا مفصولون، لا منتظرون، لا موقوفون)."""
+        return self.filter(withdrawn_at__isnull=True, circle__isnull=False,
+                           parked_at__isnull=True)
+
 
 class Student(models.Model):
     """طالب داخل حلقة — سجله لا يُحذف، بل يُفصل ثم يُعاد."""
@@ -124,6 +133,9 @@ class Student(models.Model):
     # الحاوية المؤقتة في لوحة الفرز: الطالب يبقى في حلقته في قاعدة البيانات لكنه يُخفى
     # من صفحات الحضور/التسميع حتى يُسحب إلى حلقة أخرى (parked_at = وقت الوضع).
     parked_at = models.DateTimeField('موضوع في الحاوية المؤقتة', null=True, blank=True)
+    # قائمة الانتظار: مسجَّل بكل بياناته لكنه لم ينضم لحلقة بعد — لا سجلات حضور ولا غياب،
+    # ولا يظهر مع الحلقات. يُسحب إلى حلقة من لوحة الفرز (أو يُفصل).
+    waiting_since = models.DateTimeField('في قائمة الانتظار منذ', null=True, blank=True)
     # الفصل: لا يُحذف سجل الطالب أبداً — يُختم بالتاريخ ويختفي من لوحات الحضور والتسميع،
     # مع بقاء حضوره وتسميعه السابق. «إعادته» = مسح هذا الختم وإسناد حلقة له.
     withdrawn_at = models.DateTimeField('تاريخ الفصل', null=True, blank=True)
@@ -173,6 +185,19 @@ class Student(models.Model):
     def is_withdrawn(self):
         """هل الطالب مفصول (سجله محفوظ، لكنه خارج الحلقات والحضور)؟"""
         return self.withdrawn_at is not None
+
+    @property
+    def is_waiting(self):
+        """هل هو في قائمة الانتظار (مسجَّل، بلا حلقة، لم تُسجَّل له حضور ولا غياب)؟"""
+        return (self.withdrawn_at is None and self.circle_id is None
+                and self.parked_at is None)
+
+    def join_circle(self, circle):
+        """من قائمة الانتظار إلى حلقة: تبدأ سجلات الحضور من يوم الانضمام."""
+        self.circle = circle
+        self.parked_at = None
+        self.waiting_since = None
+        self.save(update_fields=['circle', 'parked_at', 'waiting_since', 'updated_at'])
 
     @property
     def birth_year(self):
@@ -435,6 +460,9 @@ class Recitation(models.Model):
     KIND_CHOICES = [
         ('new', 'حفظ جديد'),
         ('review', 'مراجعة'),
+        # «قراءة على الحاضر»: يقرأ الطالب أمام الحاضرين ما سمّعه غيره، أو قراءة حرة —
+        # ليست حفظاً جديداً ولا مراجعة، فلا تدخل في حساب الصفحات المسمّعة.
+        ('reading', 'قراءة على الحاضر'),
     ]
     GRADE_CHOICES = [
         ('excellent', 'ممتاز'),
@@ -469,6 +497,13 @@ class Recitation(models.Model):
     to_surah = models.PositiveSmallIntegerField('إلى سورة', null=True, blank=True)
     to_ayah = models.PositiveSmallIntegerField('إلى آية', null=True, blank=True)
     grade = models.CharField('التقدير', max_length=12, choices=GRADE_CHOICES, blank=True, default='')
+    # «سرد مع طالب»: يسمّع الطالب سرداً بين يدَي طالب آخر. يُحفظ الاسم وقت التسميع أيضاً
+    # (partner_name) حتى يبقى السجل صحيحاً لو حُذف الطالب المشارك أو انتقل.
+    partner = models.ForeignKey(
+        Student, verbose_name='يسرد مع الطالب', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='sabq_recitations',
+    )
+    partner_name = models.CharField('اسم الطالب المشارك (وقت التسميع)', max_length=150, blank=True, default='')
     notes = models.CharField('ملاحظات', max_length=255, blank=True, default='')
     created_at = models.DateTimeField('وقت التسجيل', auto_now_add=True)
 
