@@ -63,6 +63,14 @@
   </div>
 </div>
 
+<div class="dn-export">
+  <span class="dn-export-lbl">⬇️ تصدير اللوحة:</span>
+  <a class="dn-exp-btn pdf" href="{% url 'sort_students_export' 'pdf' %}"
+     title="ورقة «كامل الحلقات» مثل ورقة الحضور">📄 ورقة PDF</a>
+  <a class="dn-exp-btn xls" href="{% url 'sort_students_export' 'xlsx' %}"
+     title="جدول Excel: ملخّص + ورقة لكل حلقة">📊 جدول Excel</a>
+</div>
+
 <div class="dn-hint">
   <b>أسهل طريقة وأضمنها:</b> انقر البطاقة مرة (تُضاء) ثم انقر الحاوية التي تريدها — يعمل بالماوس واللمس.<br>
   أو بالماوس: اسحب البطاقة من أي مكان. باللمس: اسحب من المقبض <b>⠿</b> أو اضغط مطوّلاً ثم اسحب.<br>
@@ -222,7 +230,6 @@
         <div class="dn-teacher">سُجّلوا ولم يُسندوا لحلقة — لا حضور ولا غياب لهم</div>
       </div>
       <span class="dn-count" data-count>{{ waiting|length }}</span>
-      <button type="button" class="dn-addone" data-add-hero="waiting" title="تسجيل طالب جديد بلا حلقة">＋</button>
     </header>
 
     <div class="dn-list dn-wait-list" data-list>
@@ -239,11 +246,9 @@
       <div class="dn-empty">اسحب طالباً هنا ليعود لقائمة الانتظار</div>
     </div>
 
-    <div class="dn-quickadd" data-quickadd>
-      <button type="button" class="dn-quickadd-btn" data-add-hero="waiting">➕ طالب</button>
-    </div>
     <div class="dn-park-warn ok">
       {% if waiting %}{{ waiting|length }} في الانتظار — اسحبهم إلى حلقة عند إسنادهم{% else %}لا أحد في الانتظار{% endif %}
+      <br><span style="font-weight:400;opacity:.8">التسجيل من صفحة «إضافة طالب» في لوحة التحكم</span>
     </div>
   </section>
 </div>

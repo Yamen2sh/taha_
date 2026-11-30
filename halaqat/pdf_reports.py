@@ -558,3 +558,205 @@ def build_table_pdf(result):
 
     doc.build(story)
     return buf.getvalue()
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  تصدير لوحة الفرز: ورقة «كامل الحلقات» (PDF) وجدول Excel
+#  الشكل مطابق لورقة لوحة الحضور: بطاقة لكل حلقة (الأستاذ، عدد الطلاب)،
+#  ثم جدول أسماء مرتّب — من اليمين لليسار.
+# ══════════════════════════════════════════════════════════════════════════
+
+def _circle_card(c, width):
+    """بطاقة رأس الحلقة: الاسم + الأستاذ + عدد الطلاب (بإطار ذهبي كالواجهة)."""
+    teacher = c.get('teacher') or 'بلا أستاذ'
+    n = c.get('count', 0)
+    inner = Table([
+        [ar(c.get('name') or '')],
+        [ar(f'الأستاذ: {teacher}')],
+        [ar(f'{n} طالب')],
+    ], colWidths=[width - 24])
+    inner.setStyle(TableStyle([
+        ('FONTNAME', (0, 0), (-1, 0), FONT_BOLD),
+        ('FONTSIZE', (0, 0), (-1, 0), 12),
+        ('TEXTCOLOR', (0, 0), (-1, 0), INK),
+        ('FONTNAME', (0, 1), (-1, -1), FONT),
+        ('FONTSIZE', (0, 1), (-1, -1), 9),
+        ('TEXTCOLOR', (0, 1), (-1, -1), colors.HexColor('#7A6650')),
+        ('ALIGN', (0, 0), (-1, -1), 'RIGHT'),
+        ('TOPPADDING', (0, 0), (-1, -1), 1),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+    ]))
+    box = Table([[inner]], colWidths=[width])
+    box.setStyle(TableStyle([
+        ('BOX', (0, 0), (-1, -1), 1.1, GOLD),
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FFFDF9')),
+        ('LEFTPADDING', (0, 0), (-1, -1), 12),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 12),
+        ('TOPPADDING', (0, 0), (-1, -1), 9),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 9),
+    ]))
+    return box
+
+
+def build_sort_pdf(data):
+    """
+    ورقة «كامل الحلقات» من لوحة الفرز — bytes.
+    data = {
+      'circles': [{'name','teacher','count','students':[{'name','page','birth_year','state'}]}],
+      'waiting': [{...}], 'withdrawn': [{...}], 'date': date, 'total': int,
+    }
+    """
+    _register_fonts()
+    buf = io.BytesIO()
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont(FONT, 8)
+        canvas.setFillColor(colors.grey)
+        canvas.drawCentredString(PAGE_W / 2, 22, ar(f'صفحة {doc.page}'))
+        canvas.drawRightString(PAGE_W - MARGIN, 22, ar('مسجد طه — كامل الحلقات'))
+        canvas.setStrokeColor(LINE)
+        canvas.line(MARGIN, 34, PAGE_W - MARGIN, 34)
+        canvas.restoreState()
+
+    doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN,
+                          topMargin=MARGIN, bottomMargin=48,
+                          title='كامل الحلقات — مسجد طه', author='مسجد طه')
+    doc.addPageTemplates([PageTemplate(
+        id='main', onPage=footer,
+        frames=[Frame(MARGIN, 48, CONTENT_W, PAGE_H - MARGIN - 48, id='f',
+                      leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)],
+    )])
+
+    story = [_banner('كامل الحلقات — فرز الطلاب'), Spacer(1, 8)]
+    day = data.get('date') or timezone.localdate()
+    story.append(_line(f'التاريخ: {day.isoformat()}   ·   الحلقات: {len(data.get("circles") or [])}'
+                       f'   ·   الطلاب: {data.get("total", 0)}'
+                       f'   ·   قائمة الانتظار: {len(data.get("waiting") or [])}', size=9.5))
+    story.append(Spacer(1, 10))
+
+    circles = [c for c in (data.get('circles') or []) if c.get('students')]
+    if not circles:
+        story.append(_line('لا توجد حلقات فيها طلاب.'))
+    for c in circles:
+        story.append(KeepTogether([_circle_card(c, CONTENT_W)]))
+        story.append(Spacer(1, 6))
+        rows = []
+        for i, s in enumerate(c['students'], 1):
+            rows.append([i, s.get('name') or '', s.get('page') or '—',
+                         s.get('birth_year') or '—', s.get('state') or '—'])
+        story.append(_rtl_table(
+            ['م', 'اسم الطالب', 'آخر صفحة', 'سنة الميلاد', 'الحالة'],
+            rows, [26, 250, 75, 75, 89], name_cols=(1,), size=9))
+        story.append(Spacer(1, 14))
+
+    # قائمة الانتظار والمفصولون — إن وُجدا
+    for key, title, extra in (('waiting', 'قائمة الانتظار', 'بلا حلقة — لا سجلات حضور أو غياب'),
+                              ('withdrawn', 'المفصولون', 'سجلاتهم محفوظة')):
+        items = data.get(key) or []
+        if not items:
+            continue
+        story.append(_heading(title, size=11.5))
+        story.append(_line(extra, size=8.5, color=colors.HexColor('#7A6650')))
+        rows = [[i, s.get('name') or '', s.get('since') or '—', s.get('attendance', '—')]
+                for i, s in enumerate(items, 1)]
+        story.append(_rtl_table(['م', 'اسم الطالب', 'التاريخ', 'سجلات الحضور'],
+                                rows, [26, 300, 90, 99], name_cols=(1,), size=9))
+        story.append(Spacer(1, 10))
+
+    doc.build(story)
+    return buf.getvalue()
+
+
+def sort_xlsx(data):
+    """جدول Excel للوحة الفرز: ورقة لكل حلقة + ورقة ملخّص + الانتظار والمفصولين."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'ملخّص'
+    ws.sheet_view.rightToLeft = True
+
+    head_fill = PatternFill('solid', fgColor='B17F4A')
+    head_font = Font(name='Calibri', bold=True, color='FFFFFF', size=11)
+    thin = Side(style='thin', color='E8D5B7')
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    center = Alignment(horizontal='center', vertical='center')
+
+    def style_header(sh, ncols):
+        for col in range(1, ncols + 1):
+            cell = sh.cell(row=1, column=col)
+            cell.fill, cell.font, cell.alignment, cell.border = head_fill, head_font, center, border
+        sh.freeze_panes = 'A2'
+        sh.sheet_view.rightToLeft = True
+
+    ws.append(['الحلقة', 'الأستاذ', 'عدد الطلاب'])
+    style_header(ws, 3)
+    circles = data.get('circles') or []
+    for c in circles:
+        ws.append([c.get('name') or '', c.get('teacher') or 'بلا أستاذ', c.get('count', 0)])
+    if data.get('waiting'):
+        ws.append(['قائمة الانتظار', '—', len(data['waiting'])])
+    if data.get('withdrawn'):
+        ws.append(['المفصولون', '—', len(data['withdrawn'])])
+    ws.append(['الإجمالي', '', data.get('total', 0)])
+    for row in ws.iter_rows(min_row=2, max_row=ws.max_row, max_col=3):
+        for cell in row:
+            cell.border = border
+            cell.alignment = Alignment(horizontal='right', vertical='center')
+    ws.column_dimensions['A'].width = 30
+    ws.column_dimensions['B'].width = 26
+    ws.column_dimensions['C'].width = 13
+
+    # ورقة لكل حلقة فيها طلاب
+    used = set()
+    for c in circles:
+        if not c.get('students'):
+            continue
+        name = (c.get('name') or 'حلقة')[:28]
+        base, i = name, 2
+        while name in used:
+            name = f'{base[:26]} ({i})'
+            i += 1
+        used.add(name)
+        sh = wb.create_sheet(name)
+        sh.append(['م', 'اسم الطالب', 'آخر صفحة', 'سنة الميلاد', 'الحالة'])
+        style_header(sh, 5)
+        for idx, s in enumerate(c['students'], 1):
+            sh.append([idx, s.get('name') or '', s.get('page') or '', s.get('birth_year') or '',
+                       s.get('state') or ''])
+        for row in sh.iter_rows(min_row=2, max_row=sh.max_row, max_col=5):
+            for cell in row:
+                cell.border = border
+                cell.alignment = Alignment(horizontal='right', vertical='center')
+        for col, w in zip('ABCDE', (6, 32, 12, 13, 18)):
+            sh.column_dimensions[col].width = w
+
+    for key, title, cols in (
+        ('waiting', 'قائمة الانتظار', ['م', 'اسم الطالب', 'في الانتظار منذ', 'الهاتف', 'ملاحظات']),
+        ('withdrawn', 'المفصولون', ['م', 'اسم الطالب', 'تاريخ الفصل', 'سجلات الحضور']),
+    ):
+        items = data.get(key) or []
+        if not items:
+            continue
+        sh = wb.create_sheet(title)
+        sh.append(cols)
+        style_header(sh, len(cols))
+        for idx, s in enumerate(items, 1):
+            if key == 'waiting':
+                sh.append([idx, s.get('name') or '', s.get('since') or '', s.get('phone') or '',
+                           s.get('notes') or ''])
+            else:
+                sh.append([idx, s.get('name') or '', s.get('since') or '', s.get('attendance', '')])
+        for row in sh.iter_rows(min_row=2, max_row=sh.max_row, max_col=len(cols)):
+            for cell in row:
+                cell.border = border
+                cell.alignment = Alignment(horizontal='right', vertical='center')
+        for i, w in enumerate((6, 30, 16, 16, 30)[:len(cols)]):
+            sh.column_dimensions[get_column_letter(i + 1)].width = w
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()

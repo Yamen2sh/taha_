@@ -52,21 +52,10 @@
 
 <h3 class="wd-h3">⏳ قائمة الانتظار <small class="wd-h3-n">{{ total_waiting }}</small></h3>
 
-<div class="wd-wait" id="wd-wait-form"
-     data-add-url="{% url 'waiting_student_add' %}"
-     data-move-url="{% url 'waiting_student_move' %}">
-  <div class="wd-wait-grid">
-    <input type="text" data-w="name" placeholder="اسم الطالب *" maxlength="150" autocomplete="off">
-    <input type="text" data-w="phone" placeholder="رقم الهاتف" maxlength="20" autocomplete="off">
-    <input type="date" data-w="birth_date" aria-label="تاريخ الميلاد">
-    <input type="text" data-w="notes" placeholder="ملاحظات" maxlength="255" autocomplete="off">
-    <button type="button" class="wd-btn" data-w-add>➕ تسجيل في قائمة الانتظار</button>
-  </div>
-</div>
-
 <template id="wd-circle-opts">{% for c in circles %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</template>
 
-<div class="wd-grid" id="wd-wait-grid">
+<div class="wd-grid" id="wd-wait-grid"
+     data-move-url="{% url 'waiting_student_move' %}">
   {% for w in waiting_rows %}
   <article class="wd-card wait" data-waiting="{{ w.student.id }}">
     <div class="wd-name">{{ w.student.name }}</div>
@@ -145,44 +134,9 @@
       .then(function (d) { if (!d.ok) throw new Error(d.error || 'فشلت العملية'); return d; });
   }
 
-  /* ── قائمة الانتظار: تسجيل / إسناد إلى حلقة ── */
-  var wf = document.getElementById('wd-wait-form');
+  /* ── قائمة الانتظار: الإسناد إلى حلقة (التسجيل في صفحة «إضافة طالب») ── */
   var wgrid = document.getElementById('wd-wait-grid');
-  if (wf && wgrid) {
-    var addBtn = wf.querySelector('[data-w-add]');
-    addBtn.addEventListener('click', function () {
-      var val = function (k) { return (wf.querySelector('[data-w="' + k + '"]') || {}).value || ''; };
-      if (!val('name').trim()) { alert('اكتب اسم الطالب'); return; }
-      addBtn.disabled = true;
-      post(wf.dataset.addUrl, {
-        name: val('name').trim(), phone: val('phone').trim(),
-        birth_date: val('birth_date'), notes: val('notes').trim()
-      }).then(function (d) {
-        var st = d.student;
-        var card = document.createElement('article');
-        card.className = 'wd-card wait';
-        card.dataset.waiting = st.id;
-        var tpl = document.getElementById('wd-circle-opts');
-        var opts = tpl ? tpl.innerHTML : '';
-        card.innerHTML =
-          '<div class="wd-name"></div>' +
-          '<div class="wd-meta">في الانتظار منذ <b>' + esc(st.waiting_since) + '</b><br>' +
-          (st.phone ? 'هاتف: <b dir="ltr">' + esc(st.phone) + '</b><br>' : '') +
-          (st.birth_date ? 'تاريخ الميلاد: <b>' + esc(st.birth_date) + '</b><br>' : '') +
-          (st.notes ? 'ملاحظات: ' + esc(st.notes) + '<br>' : '') +
-          'بلا حلقة — <b>لا سجلات حضور أو غياب</b></div>' +
-          '<div class="wd-acts"><select data-circle-select aria-label="إسناد إلى حلقة">' +
-          '<option value="">— اختر حلقة —</option>' + opts + '</select>' +
-          '<button class="wd-btn" type="button" data-w-move>↪ إسناد</button></div>';
-        card.querySelector('.wd-name').textContent = st.name;
-        var empty = document.getElementById('wd-wait-empty');
-        if (empty) empty.remove();
-        wgrid.appendChild(card);
-        wf.querySelectorAll('input').forEach(function (i) { i.value = ''; });
-        addBtn.disabled = false;
-      }).catch(function (e) { addBtn.disabled = false; alert('تعذّر التسجيل: ' + e.message); });
-    });
-
+  if (wgrid) {
     wgrid.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-w-move]');
       if (!btn) return;
@@ -190,8 +144,15 @@
       var sel = card.querySelector('[data-circle-select]');
       if (!sel.value) { alert('اختر الحلقة أولاً'); return; }
       btn.disabled = true;
-      post(wf.dataset.moveUrl, { student_id: card.dataset.waiting, circle_id: sel.value })
-        .then(function () { card.remove(); })
+      post(wgrid.dataset.moveUrl, { student_id: card.dataset.waiting, circle_id: sel.value })
+        .then(function () {
+          card.remove();
+          var g = wgrid.querySelectorAll('.wd-card').length;
+          if (!g) {
+            var e2 = document.getElementById('wd-wait-empty');
+            if (e2) e2.hidden = false;
+          }
+        })
         .catch(function (err) { btn.disabled = false; alert('تعذّر الإسناد: ' + err.message); });
     });
   }

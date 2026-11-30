@@ -1348,3 +1348,14 @@ label.shake{animation:shakeX .3s 2}
   border-radius:8px;font-family:inherit;font-size:12.5px;background:#fff}
 /* «قراءة على الحاضر» بلون مختلف عن المراجعة */
 .rc-chip.reading{background:#eef2fb;border-color:#c9d6f2;color:#2c4470}
+
+/* ── شريط تصدير لوحة الفرز ── */
+.dn-export{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 10px;
+  padding:9px 12px;background:#fffdf9;border:1px solid #e8d5b7;border-radius:11px}
+.dn-export-lbl{font-size:12.5px;color:#7a6650;font-weight:600}
+.dn-exp-btn{display:inline-flex;align-items:center;gap:6px;text-decoration:none;font-size:12.5px;
+  font-weight:600;padding:7px 14px;border-radius:9px;border:1px solid transparent;transition:.15s}
+.dn-exp-btn.pdf{background:#b5544b;color:#fff}
+.dn-exp-btn.pdf:hover{background:#9c453d}
+.dn-exp-btn.xls{background:#3f7d52;color:#fff}
+.dn-exp-btn.xls:hover{background:#346a44}
