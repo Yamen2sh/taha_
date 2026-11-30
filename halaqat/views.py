@@ -3398,6 +3398,24 @@ def sort_students_circle_delete_info(request):
 #  التسميع: تسجيل ما سمّعه الطلاب من القرآن الكريم، حلقةً حلقة
 # ============================================================
 
+def _twin_of(rec):
+    """
+    الشقّ الآخر من سرد بين طالبين — أو None.
+    يعتمد على pair_sibling، ويقع احتياطاً على (نفس التاريخ + نفس النطاق + الزميل المتبادل)
+    كي يُحذف الشقّان حتى لو انقطع الرابط في سجل قديم.
+    """
+    if not rec.partner_id:
+        return None
+    if rec.pair_sibling_id:
+        twin = Recitation.objects.filter(pk=rec.pair_sibling_id).first()
+        if twin and twin.partner_id == rec.student_id:
+            return twin
+    return (Recitation.objects
+            .filter(student_id=rec.partner_id, partner_id=rec.student_id,
+                    date=rec.date, from_page=rec.from_page, to_page=rec.to_page)
+            .exclude(pk=rec.pk).first())
+
+
 def _recitation_item(r, today):
     return {
         'id': r.id,
@@ -3721,23 +3739,50 @@ def recitation_add(request, student_id):
 @login_required
 @require_POST
 def recitation_update(request, rec_id):
+    """
+    تعديل سجل تسميع. إن كان سرداً بين طالبين، تُحدَّث **نسخة الطالب الآخر** أيضاً
+    (الصفحات/النوع/التاريخ) لتبقى القصّتان متطابقتين.
+    """
     rec = get_object_or_404(Recitation.objects.select_related('student', 'student__circle'), pk=rec_id)
     data, err = _parse_recitation_post(request)
     if err:
         return JsonResponse({'ok': False, 'error': err}, status=400)
-    for key, value in data.items():
-        setattr(rec, key, value)
-    rec.save()
+    twin = _twin_of(rec)
+    with transaction.atomic():
+        for key, value in data.items():
+            setattr(rec, key, value)
+        rec.partner_role = 'reciter' if rec.partner_id else (rec.partner_role or '')
+        rec.save()
+        if twin:
+            # الحقول المشتركة فقط: الطرفان سمّعا نفس النطاق. كلٌّ يحتفظ بدوره وباسم زميله.
+            for key in ('date', 'kind', 'mode', 'from_page', 'to_page', 'surah',
+                        'from_surah', 'from_ayah', 'to_surah', 'to_ayah'):
+                setattr(twin, key, data[key])
+            twin.save(update_fields=list(('date', 'kind', 'mode', 'from_page', 'to_page', 'surah',
+                                          'from_surah', 'from_ayah', 'to_surah', 'to_ayah')))
     return JsonResponse(_recitation_payload(rec.student, _parse_iso(request.POST.get('ctx_date'))))
 
 
 @login_required
 @require_POST
 def recitation_delete(request, rec_id):
+    """
+    حذف سجل تسميع. إن كان **سرداً بين طالبين** حُذف شقّا السرد معاً:
+    حذف سجل أحدهما لا يترك في تاريخ الآخر سجلاً معلّقاً بلا نظير.
+    """
     rec = get_object_or_404(Recitation.objects.select_related('student', 'student__circle'), pk=rec_id)
     student = rec.student
-    _log_admin_action(request, f'🗑 حذف تسميع {student.name}: {rec.range_display} بتاريخ {rec.date}')
-    rec.delete()
+    twin = _twin_of(rec)
+    _log_admin_action(
+        request,
+        f'🗑 حذف تسميع {student.name}: {rec.range_display} بتاريخ {rec.date}'
+        + (f' (+ سرد الزميل {twin.student.name})' if twin else ''))
+    with transaction.atomic():
+        if twin:
+            # فكّ الترابط أولاً (SET_NULL) ثم حذف الشقّين — وإلا أعاد SET_NULL أحدهما حيّاً
+            Recitation.objects.filter(pk__in=(rec.pk, twin.pk)).update(pair_sibling=None)
+            twin.delete()
+        rec.delete()
     return JsonResponse(_recitation_payload(student, _parse_iso(request.POST.get('ctx_date'))))
 
 
