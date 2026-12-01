@@ -10,13 +10,14 @@
 """
 import io
 import os
-import datetime
+
+from django.utils import timezone
 
 import arabic_reshaper
 from bidi.algorithm import get_display
 from reportlab.graphics.shapes import Drawing, Rect, String, Line
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -181,8 +182,8 @@ def _line(text, size=9.5, color=INK, keep=False):
     return Paragraph(ar(text), st)
 
 
-def _banner(text):
-    t = Table([[ar(text)]], colWidths=[CONTENT_W])
+def _banner(text, width=CONTENT_W):
+    t = Table([[ar(text)]], colWidths=[width])
     t.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, -1), GOLD),
         ('TEXTCOLOR', (0, 0), (-1, -1), colors.white),
@@ -401,7 +402,7 @@ def build_stats_pdf(ctx):
 
     who_label = {'students': 'الطلاب فقط', 'staff': 'الكادر فقط', 'both': 'الطلاب والكادر'}[ctx['who']]
     scope_label = f"حلقة {ctx['circle'].name}" if ctx['circle'] else 'كامل المسجد (حلقات + دورات + تفقد عام)'
-    now = datetime.datetime.now()
+    now = timezone.localtime()                      # توقيت الرياض لا توقيت الخادم (UTC)
 
     story = [
         _banner('تقرير إحصائيات الحضور — مسجد طه'),
@@ -426,3 +427,456 @@ def build_stats_pdf(ctx):
 
     doc.build(story)
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- جدول المساعد الإحصائي
+
+def _cell_text(v, kind):
+    if v is None:
+        return '—'
+    return f'{v}%' if kind == 'pct' else str(v)
+
+
+def _wrap_logical(text, font, size, width, max_lines=None):
+    """يلفّ نصاً عربياً على أسطر بالترتيب المنطقي (كل سطر يُرسم لاحقاً بـ ar() مستقلاً فيبقى الترتيب صحيحاً)."""
+    words, lines, cur = str(text).split(), [], ''
+    for w in words:
+        t = (cur + ' ' + w).strip()
+        if cur and pdfmetrics.stringWidth(ar(t), font, size) > width:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = t
+    if cur:
+        lines.append(cur)
+    lines = lines or ['']
+    return lines[:max_lines] if max_lines else lines
+
+
+def build_table_pdf(result):
+    """
+    PDF لجدول نتيجة المساعد الإحصائي (من اليمين لليسار). يتحوّل تلقائياً إلى صفحة أفقية عند كثرة الأعمدة،
+    ويقسّم الأعمدة الكثيرة جداً على عدة جداول مع تكرار الأعمدة النصيّة الأولى.
+    result: {title, understood, columns:[{key,label,kind}], rows, summary, notes, period}
+    """
+    _register_fonts()
+    cols, rows, summary = result['columns'], result['rows'], result.get('summary')
+    wide = len(cols) > 7
+    pagesize = landscape(A4) if wide else A4
+    pw, ph = pagesize
+    content_w = pw - 2 * MARGIN
+    size = 8.5 if len(cols) > 10 else 9
+    buf = io.BytesIO()
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont(FONT, 8)
+        canvas.setFillColor(colors.grey)
+        canvas.drawCentredString(pw / 2, 22, ar(f'صفحة {doc.page}'))
+        canvas.drawRightString(pw - MARGIN, 22, ar('مسجد طه — المساعد الإحصائي'))
+        canvas.setStrokeColor(LINE)
+        canvas.line(MARGIN, 34, pw - MARGIN, 34)
+        canvas.restoreState()
+
+    doc = BaseDocTemplate(buf, pagesize=pagesize, leftMargin=MARGIN, rightMargin=MARGIN,
+                          topMargin=MARGIN, bottomMargin=48, title=result['title'], author='مسجد طه')
+    doc.addPageTemplates([PageTemplate(
+        id='main', onPage=footer,
+        frames=[Frame(MARGIN, 48, content_w, ph - MARGIN - 48, id='f',
+                      leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)])])
+
+    story = [_banner(result['title'], content_w), Spacer(1, 8)]
+    for part in str(result.get('understood') or '').split(' · '):
+        if part.strip():
+            story.append(_line(part.strip(), 10))
+    story.append(_line(f'تاريخ إنشاء التقرير: {timezone.localtime():%Y-%m-%d %H:%M}', 8.5, colors.grey))
+    story.append(Spacer(1, 8))
+
+    lead = [i for i, c in enumerate(cols) if c['kind'] == 'text']
+    rest = [i for i in range(len(cols)) if i not in lead]
+    max_cols = 14 if wide else 8
+    per_table = max(1, max_cols - len(lead))
+    chunks = [rest[i:i + per_table] for i in range(0, len(rest), per_table)] or [[]]
+
+    def natural_width(i):
+        c = cols[i]
+        texts = [_cell_text(r[i], c['kind']) for r in rows[:150]] + ([_cell_text(summary[i], c['kind'])] if summary else [])
+        body = max([pdfmetrics.stringWidth(ar(t), FONT, size) for t in texts] + [20])
+        head = max(pdfmetrics.stringWidth(ar(w), FONT_BOLD, size) for w in str(c['label']).split() or [''])
+        w = max(body, head) + 14
+        return min(max(w, 38), 160 if c['kind'] == 'text' else 70)
+
+    for chunk in chunks:
+        idx = lead + chunk
+        widths = [natural_width(i) for i in idx]
+        total = sum(widths)
+        if total > content_w:
+            widths = [w * content_w / total for w in widths]
+        elif total < content_w * 0.7:
+            widths = [w * min(1.35, content_w * 0.9 / total) for w in widths]
+
+        def head_cell(i, w):
+            lines = _wrap_logical(cols[i]['label'], FONT_BOLD, size, w - 8)
+            return '\n'.join(ar(x) for x in lines)
+
+        def data_cell(i, v, w):
+            c = cols[i]
+            if c['kind'] == 'text':
+                return ar(_fit(v if v is not None else '—', FONT, size, w - 10))
+            return _cell_text(v, c['kind'])
+
+        header = [head_cell(i, w) for i, w in zip(idx, widths)]
+        body = [[data_cell(i, r[i], w) for i, w in zip(idx, widths)] for r in rows]
+        if summary:
+            body.append([data_cell(i, summary[i], w) for i, w in zip(idx, widths)])
+        data = [header[::-1]] + [r[::-1] for r in body]
+        t = Table(data, colWidths=widths[::-1], repeatRows=1)
+        style = [
+            ('FONTNAME', (0, 0), (-1, -1), FONT), ('FONTNAME', (0, 0), (-1, 0), FONT_BOLD),
+            ('FONTSIZE', (0, 0), (-1, -1), size), ('TEXTCOLOR', (0, 0), (-1, -1), INK),
+            ('BACKGROUND', (0, 0), (-1, 0), GOLD), ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 5), ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LINEBELOW', (0, 0), (-1, -1), 0.4, LINE), ('BOX', (0, 0), (-1, -1), 0.6, LINE),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1 - (1 if summary else 0)), [colors.white, SOFT]),
+        ]
+        n = len(idx)
+        for pos, i in enumerate(idx):
+            if cols[i]['kind'] == 'text':
+                style.append(('ALIGN', (n - 1 - pos, 1), (n - 1 - pos, -1), 'RIGHT'))
+                style.append(('RIGHTPADDING', (n - 1 - pos, 0), (n - 1 - pos, -1), 8))
+        if summary:
+            style += [('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#F1E6D3')),
+                      ('FONTNAME', (0, -1), (-1, -1), FONT_BOLD), ('LINEABOVE', (0, -1), (-1, -1), 1, GOLD)]
+        t.setStyle(TableStyle(style))
+        story.append(t)
+        story.append(Spacer(1, 10))
+
+    for note in result.get('notes') or []:
+        for ln in _wrap_logical(note, FONT, 8.5, content_w - 6):
+            story.append(_line(ln, 8.5, colors.grey))
+
+    doc.build(story)
+    return buf.getvalue()
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  تصدير لوحة الفرز: ورقة «كامل الحلقات» (PDF) وجدول Excel
+#  الشكل مطابق لورقة لوحة الحضور: بطاقة لكل حلقة (الأستاذ، عدد الطلاب)،
+#  ثم جدول أسماء مرتّب — من اليمين لليسار.
+# ══════════════════════════════════════════════════════════════════════════
+
+def _circle_card(c, width):
+    """بطاقة رأس الحلقة: الاسم + الأستاذ + عدد الطلاب (بإطار ذهبي كالواجهة)."""
+    teacher = c.get('teacher') or 'بلا أستاذ'
+    n = c.get('count', 0)
+    inner = Table([
+        [ar(c.get('name') or '')],
+        [ar(f'الأستاذ: {teacher}')],
+        [ar(f'{n} طالب')],
+    ], colWidths=[width - 24])
+    inner.setStyle(TableStyle([
+        ('FONTNAME', (0, 0), (-1, 0), FONT_BOLD),
+        ('FONTSIZE', (0, 0), (-1, 0), 12),
+        ('TEXTCOLOR', (0, 0), (-1, 0), INK),
+        ('FONTNAME', (0, 1), (-1, -1), FONT),
+        ('FONTSIZE', (0, 1), (-1, -1), 9),
+        ('TEXTCOLOR', (0, 1), (-1, -1), colors.HexColor('#7A6650')),
+        ('ALIGN', (0, 0), (-1, -1), 'RIGHT'),
+        ('TOPPADDING', (0, 0), (-1, -1), 1),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+    ]))
+    box = Table([[inner]], colWidths=[width])
+    box.setStyle(TableStyle([
+        ('BOX', (0, 0), (-1, -1), 1.1, GOLD),
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FFFDF9')),
+        ('LEFTPADDING', (0, 0), (-1, -1), 12),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 12),
+        ('TOPPADDING', (0, 0), (-1, -1), 9),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 9),
+    ]))
+    return box
+
+
+def build_sort_pdf(data):
+    """
+    ورقة «كامل الحلقات» من لوحة الفرز — bytes.
+    data = {
+      'circles': [{'name','teacher','count','students':[{'name','page','birth_year','state'}]}],
+      'waiting': [{...}], 'withdrawn': [{...}], 'date': date, 'total': int,
+    }
+    """
+    _register_fonts()
+    buf = io.BytesIO()
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont(FONT, 8)
+        canvas.setFillColor(colors.grey)
+        canvas.drawCentredString(PAGE_W / 2, 22, ar(f'صفحة {doc.page}'))
+        canvas.drawRightString(PAGE_W - MARGIN, 22, ar('مسجد طه — كامل الحلقات'))
+        canvas.setStrokeColor(LINE)
+        canvas.line(MARGIN, 34, PAGE_W - MARGIN, 34)
+        canvas.restoreState()
+
+    doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN,
+                          topMargin=MARGIN, bottomMargin=48,
+                          title='كامل الحلقات — مسجد طه', author='مسجد طه')
+    doc.addPageTemplates([PageTemplate(
+        id='main', onPage=footer,
+        frames=[Frame(MARGIN, 48, CONTENT_W, PAGE_H - MARGIN - 48, id='f',
+                      leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)],
+    )])
+
+    story = [_banner('كامل الحلقات — فرز الطلاب'), Spacer(1, 8)]
+    day = data.get('date') or timezone.localdate()
+    story.append(_line(f'التاريخ: {day.isoformat()}   ·   الحلقات: {len(data.get("circles") or [])}'
+                       f'   ·   الطلاب: {data.get("total", 0)}'
+                       f'   ·   قائمة الانتظار: {len(data.get("waiting") or [])}', size=9.5))
+    story.append(Spacer(1, 10))
+
+    circles = [c for c in (data.get('circles') or []) if c.get('students')]
+    if not circles:
+        story.append(_line('لا توجد حلقات فيها طلاب.'))
+    for c in circles:
+        story.append(KeepTogether([_circle_card(c, CONTENT_W)]))
+        story.append(Spacer(1, 6))
+        rows = []
+        for i, s in enumerate(c['students'], 1):
+            rows.append([i, s.get('name') or '', s.get('page') or '—',
+                         s.get('birth_year') or '—', s.get('state') or '—'])
+        story.append(_rtl_table(
+            ['م', 'اسم الطالب', 'آخر صفحة', 'سنة الميلاد', 'الحالة'],
+            rows, [26, 250, 75, 75, 89], name_cols=(1,), size=9))
+        story.append(Spacer(1, 14))
+
+    # قائمة الانتظار والمفصولون — إن وُجدا
+    for key, title, extra in (('waiting', 'قائمة الانتظار', 'بلا حلقة — لا سجلات حضور أو غياب'),
+                              ('withdrawn', 'المفصولون', 'سجلاتهم محفوظة')):
+        items = data.get(key) or []
+        if not items:
+            continue
+        story.append(_heading(title, size=11.5))
+        story.append(_line(extra, size=8.5, color=colors.HexColor('#7A6650')))
+        rows = [[i, s.get('name') or '', s.get('since') or '—', s.get('attendance', '—')]
+                for i, s in enumerate(items, 1)]
+        story.append(_rtl_table(['م', 'اسم الطالب', 'التاريخ', 'سجلات الحضور'],
+                                rows, [26, 300, 90, 99], name_cols=(1,), size=9))
+        story.append(Spacer(1, 10))
+
+    doc.build(story)
+    return buf.getvalue()
+
+
+def sort_xlsx(data):
+    """جدول Excel للوحة الفرز: ورقة لكل حلقة + ورقة ملخّص + الانتظار والمفصولين."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'ملخّص'
+    ws.sheet_view.rightToLeft = True
+
+    head_fill = PatternFill('solid', fgColor='B17F4A')
+    head_font = Font(name='Calibri', bold=True, color='FFFFFF', size=11)
+    thin = Side(style='thin', color='E8D5B7')
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    center = Alignment(horizontal='center', vertical='center')
+
+    def style_header(sh, ncols):
+        for col in range(1, ncols + 1):
+            cell = sh.cell(row=1, column=col)
+            cell.fill, cell.font, cell.alignment, cell.border = head_fill, head_font, center, border
+        sh.freeze_panes = 'A2'
+        sh.sheet_view.rightToLeft = True
+
+    ws.append(['الحلقة', 'الأستاذ', 'عدد الطلاب'])
+    style_header(ws, 3)
+    circles = data.get('circles') or []
+    for c in circles:
+        ws.append([c.get('name') or '', c.get('teacher') or 'بلا أستاذ', c.get('count', 0)])
+    if data.get('waiting'):
+        ws.append(['قائمة الانتظار', '—', len(data['waiting'])])
+    if data.get('withdrawn'):
+        ws.append(['المفصولون', '—', len(data['withdrawn'])])
+    ws.append(['الإجمالي', '', data.get('total', 0)])
+    for row in ws.iter_rows(min_row=2, max_row=ws.max_row, max_col=3):
+        for cell in row:
+            cell.border = border
+            cell.alignment = Alignment(horizontal='right', vertical='center')
+    ws.column_dimensions['A'].width = 30
+    ws.column_dimensions['B'].width = 26
+    ws.column_dimensions['C'].width = 13
+
+    # ورقة لكل حلقة فيها طلاب
+    used = set()
+    for c in circles:
+        if not c.get('students'):
+            continue
+        name = (c.get('name') or 'حلقة')[:28]
+        base, i = name, 2
+        while name in used:
+            name = f'{base[:26]} ({i})'
+            i += 1
+        used.add(name)
+        sh = wb.create_sheet(name)
+        sh.append(['م', 'اسم الطالب', 'آخر صفحة', 'سنة الميلاد', 'الحالة'])
+        style_header(sh, 5)
+        for idx, s in enumerate(c['students'], 1):
+            sh.append([idx, s.get('name') or '', s.get('page') or '', s.get('birth_year') or '',
+                       s.get('state') or ''])
+        for row in sh.iter_rows(min_row=2, max_row=sh.max_row, max_col=5):
+            for cell in row:
+                cell.border = border
+                cell.alignment = Alignment(horizontal='right', vertical='center')
+        for col, w in zip('ABCDE', (6, 32, 12, 13, 18)):
+            sh.column_dimensions[col].width = w
+
+    for key, title, cols in (
+        ('waiting', 'قائمة الانتظار', ['م', 'اسم الطالب', 'في الانتظار منذ', 'الهاتف', 'ملاحظات']),
+        ('withdrawn', 'المفصولون', ['م', 'اسم الطالب', 'تاريخ الفصل', 'سجلات الحضور']),
+    ):
+        items = data.get(key) or []
+        if not items:
+            continue
+        sh = wb.create_sheet(title)
+        sh.append(cols)
+        style_header(sh, len(cols))
+        for idx, s in enumerate(items, 1):
+            if key == 'waiting':
+                sh.append([idx, s.get('name') or '', s.get('since') or '', s.get('phone') or '',
+                           s.get('notes') or ''])
+            else:
+                sh.append([idx, s.get('name') or '', s.get('since') or '', s.get('attendance', '')])
+        for row in sh.iter_rows(min_row=2, max_row=sh.max_row, max_col=len(cols)):
+            for cell in row:
+                cell.border = border
+                cell.alignment = Alignment(horizontal='right', vertical='center')
+        for i, w in enumerate((6, 30, 16, 16, 30)[:len(cols)]):
+            sh.column_dimensions[get_column_letter(i + 1)].width = w
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+def build_sort_table_pdf(data):
+    """
+    **جدول واحد مصفوف** لكل الحلقات (لا بطاقة لكل حلقة):
+      اسم الحلقة | اسم الأستاذ | الطلاب (بترتيبهم)
+    كل حلقة صفٌّ واحد، والطلاب في خليّة واحدة مرقّمة (1. اسم، 2. اسم …).
+    """
+    _register_fonts()
+    buf = io.BytesIO()
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont(FONT, 8)
+        canvas.setFillColor(colors.grey)
+        canvas.drawCentredString(PAGE_W / 2, 22, ar(f'صفحة {doc.page}'))
+        canvas.drawRightString(PAGE_W - MARGIN, 22, ar('مسجد طه — جدول الحلقات'))
+        canvas.setStrokeColor(LINE)
+        canvas.line(MARGIN, 34, PAGE_W - MARGIN, 34)
+        canvas.restoreState()
+
+    doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN,
+                          topMargin=MARGIN, bottomMargin=48,
+                          title='جدول الحلقات — مسجد طه', author='مسجد طه')
+    doc.addPageTemplates([PageTemplate(
+        id='main', onPage=footer,
+        frames=[Frame(MARGIN, 48, CONTENT_W, PAGE_H - MARGIN - 48, id='f',
+                      leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)],
+    )])
+
+    day = data.get('date') or timezone.localdate()
+    story = [_banner('جدول الحلقات — كامل الحلقات'), Spacer(1, 8),
+             _line(f'التاريخ: {day.isoformat()}   ·   الحلقات: {len(data.get("circles") or [])}'
+                   f'   ·   الطلاب: {data.get("total", 0)}', size=9.5),
+             Spacer(1, 10)]
+
+    cell_style = ParagraphStyle('cell', fontName=FONT, fontSize=8.6, leading=13,
+                                alignment=TA_RIGHT, textColor=INK)
+    head_style = ParagraphStyle('ch', fontName=FONT_BOLD, fontSize=9.5, leading=13,
+                                alignment=TA_RIGHT, textColor=colors.white)
+
+    def names_cell(students):
+        if not students:
+            return Paragraph(ar('—'), cell_style)
+        lines = []
+        for i, s in enumerate(students, 1):
+            page = f' <font size=7 color="#8a7862">ص {s["page"]}</font>' if s.get('page') else ''
+            lines.append(f'{i}. {s.get("name") or ""}{page}')
+        return Paragraph('<br/>'.join(ar(x) for x in lines), cell_style)
+
+    widths = [118, 118, CONTENT_W - 236]
+    rows = [[Paragraph(ar(h), head_style) for h in ('اسم الحلقة', 'اسم الأستاذ', 'الطلاب بالترتيب')]]
+    for c in (data.get('circles') or []):
+        rows.append([
+            Paragraph(ar(c.get('name') or ''), cell_style),
+            Paragraph(ar(c.get('teacher') or 'بلا أستاذ'), cell_style),
+            names_cell(c.get('students') or []),
+        ])
+    if len(rows) == 1:
+        story.append(_line('لا توجد حلقات.'))
+    else:
+        t = Table(rows, colWidths=widths[::-1], repeatRows=1)
+        t.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), GOLD),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('GRID', (0, 0), (-1, -1), 0.4, LINE),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, SOFT]),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story.append(t)
+
+    doc.build(story)
+    return buf.getvalue()
+
+
+def sort_table_xlsx(data):
+    """جدول Excel واحد مصفوف: اسم الحلقة | اسم الأستاذ | عدد الطلاب | الطلاب بالترتيب."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'جدول الحلقات'
+    ws.sheet_view.rightToLeft = True
+
+    head_fill = PatternFill('solid', fgColor='B17F4A')
+    head_font = Font(bold=True, color='FFFFFF', size=11)
+    thin = Side(style='thin', color='E8D5B7')
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    center = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    right = Alignment(horizontal='right', vertical='top', wrap_text=True)
+
+    ws.append(['م', 'اسم الحلقة', 'اسم الأستاذ', 'عدد الطلاب', 'الطلاب بالترتيب'])
+    for cell in ws[1]:
+        cell.fill, cell.font, cell.alignment, cell.border = head_fill, head_font, center, border
+    ws.freeze_panes = 'A2'
+
+    circles = data.get('circles') or []
+    for i, c in enumerate(circles, 1):
+        students = c.get('students') or []
+        names = '\n'.join(f'{n}. {s.get("name") or ""}' for n, s in enumerate(students, 1))
+        ws.append([i, c.get('name') or '', c.get('teacher') or 'بلا أستاذ', len(students), names])
+
+    for row in ws.iter_rows(min_row=2, max_row=ws.max_row, max_col=5):
+        for cell in row:
+            cell.border = border
+            cell.alignment = right if cell.column == 5 else Alignment(
+                horizontal='right', vertical='center')
+    for col, w in zip('ABCDE', (6, 26, 24, 11, 60)):
+        ws.column_dimensions[col].width = w
+    # ارتفاع صفّي حسب عدد الطلاب حتى لا تنضغط الأسماء
+    for i, c in enumerate(circles, 2):
+        n = max(1, len(c.get('students') or []))
+        ws.row_dimensions[i].height = min(15 * n, 320)
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
