@@ -78,6 +78,9 @@ urlpatterns = [
     path('admin-panel/sort-students/circle-info/', views.sort_students_circle_delete_info, name='sort_students_circle_info'),
     # تصدير لوحة الفرز: ورقة كامل الحلقات (PDF) وجدول Excel
     path('admin-panel/sort-students/export/<str:fmt>/', views.sort_students_export, name='sort_students_export'),
+    # ترتيب الحلقات بالسحب والإفلات (display_order)
+    path('admin-panel/circles-order/', views.circles_order_page, name='circles_order'),
+    path('admin-panel/circles-order/save/', views.circles_reorder, name='circles_reorder'),
 
     # ── المفصولون: سجلات محفوظة يمكن إعادتها إلى حلقة ──
     path('admin-panel/withdrawn/', views.withdrawn_students_page, name='withdrawn_students'),

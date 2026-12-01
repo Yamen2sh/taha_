@@ -1,0 +1,93 @@
+{% extends "halaqat/base.html" %}
+{% load static %}
+{% block title %}ترتيب الحلقات — مسجد طه{% endblock %}
+{% block content %}
+<style>
+  .page-wrap{max-width:none}
+  .co-bar{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0 14px;
+    padding:11px 14px;background:#fffdf9;border:1px solid #e8d5b7;border-radius:12px}
+  .co-chip{background:#f5efe4;border:1px solid #e3d6c0;border-radius:999px;
+    padding:5px 12px;font-size:12.5px;color:#6b5844}
+  .co-chip.ok{background:#eaf6ee;border-color:#bfe3cb;color:#22633a}
+  .co-chip.warn{background:#fff6e4;border-color:#f0dcb4;color:#7a5a1e}
+  .co-btn{border:none;border-radius:9px;padding:8px 16px;font-family:inherit;font-size:13px;
+    font-weight:700;cursor:pointer;background:#2f7a4a;color:#fff}
+  .co-btn:disabled{opacity:.45;cursor:default}
+  .co-btn.ghost{background:#fff;color:#8a5a2a;border:1px solid #e0cdb0;font-weight:600}
+
+  .co-board{display:flex;flex-direction:column;gap:9px;max-width:820px}
+  .co-row{display:flex;align-items:center;gap:11px;background:#fff;border:1px solid #e6dccb;
+    border-radius:12px;padding:11px 13px;box-shadow:0 1px 2px rgba(120,95,60,.05);
+    cursor:grab;touch-action:none;user-select:none;transition:box-shadow .15s,transform .12s}
+  .co-row:active{cursor:grabbing}
+  .co-row.is-drag{opacity:.55;box-shadow:0 8px 22px rgba(120,95,60,.22);transform:scale(1.01);
+    border-color:#c9a97a}
+  .co-row.is-over{border-top:3px solid #b17f4a;padding-top:9px}
+  .co-row.is-saved{animation:co-flash .9s ease}
+  @keyframes co-flash{0%{background:#eaf6ee}100%{background:#fff}}
+  .co-grip{font-size:17px;color:#bfa98a;line-height:1;flex:0 0 auto}
+  .co-num{width:34px;height:34px;flex:0 0 34px;display:flex;align-items:center;justify-content:center;
+    border-radius:50%;background:#b17f4a;color:#fff;font-weight:800;font-size:14px}
+  .co-main{flex:1;min-width:0}
+  .co-name{font-weight:700;font-size:14.5px;color:#2f2418;margin-bottom:2px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .co-meta{font-size:12px;color:#8a7862}
+  .co-meta b{color:#5d4a35;font-weight:600}
+  .co-move{display:flex;gap:4px;flex:0 0 auto}
+  .co-move button{border:1px solid #e0cdb0;background:#fff;border-radius:7px;width:29px;height:29px;
+    font-size:13px;color:#7a5a2e;cursor:pointer;line-height:1}
+  .co-move button:disabled{opacity:.3;cursor:default}
+  .co-empty{text-align:center;padding:40px;color:#9c8b74}
+  .co-hint{font-size:12px;color:#8a7862;margin-top:12px;line-height:1.9}
+</style>
+
+<a href="{% url 'admin_panel' %}#sort" class="back-link">→ رجوع للوحة التحكم</a>
+
+<div class="page-header dn-pageheader">
+  <h2>↕️ ترتيب ظهور الحلقات</h2>
+  <div class="desc">
+    اسحب البطاقة (أو استخدم ▲▼) لتغيير ترتيب الحلقات. الرقم هو <b>ترتيب الظهور</b> في كل
+    اللوحات والقوائم وصفحة الحضور، ويُحفظ بضغطة واحدة.
+  </div>
+</div>
+
+<div class="co-bar" id="co-bar"
+     data-save-url="{% url 'circles_reorder' %}">
+  <button type="button" class="co-btn" id="co-save" disabled>💾 حفظ الترتيب</button>
+  <button type="button" class="co-btn ghost" id="co-reset" disabled>↩ استرجاع المحفوظ</button>
+  <span class="co-chip" id="co-count">الحلقات: {{ total }}</span>
+  <span class="co-chip ok" id="co-state">مطابق للمحفوظ</span>
+  <span class="co-chip warn" id="co-dirty" hidden>تغييرات غير محفوظة</span>
+</div>
+
+{% if rows %}
+<div class="co-board" id="co-board">
+  {% for r in rows %}
+  <div class="co-row" draggable="true" data-id="{{ r.circle.id }}" data-order="{{ r.order }}"
+       data-name="{{ r.circle.name }}">
+    <span class="co-grip" aria-hidden="true">⠿</span>
+    <span class="co-num" data-num>{{ r.order }}</span>
+    <div class="co-main">
+      <div class="co-name">{{ r.circle.name }}</div>
+      <div class="co-meta">
+        {% if r.teacher %}👨‍🏫 <b>{{ r.teacher }}</b>{% else %}بلا أستاذ{% endif %}
+        · <b>{{ r.students }}</b> طالب
+      </div>
+    </div>
+    <div class="co-move">
+      <button type="button" data-up title="أعلى" aria-label="نقل الحلقة أعلى">▲</button>
+      <button type="button" data-down title="أسفل" aria-label="نقل الحلقة أسفل">▼</button>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+<div class="co-hint">
+  يعمل على الحاسب بالماوس (اسحب البطاقة) وعلى اللمس (اسحب من المقبض ⠿ أو استخدم ▲▼).<br>
+  الترتيب يؤثر في: لوحة الفرز، صفحة الحضور/التسميع، قائمة الحلقات، وتقارير PDF/Excel.
+</div>
+{% else %}
+<div class="co-empty">لا توجد حلقات بعد — أضف حلقة من لوحة التحكم.</div>
+{% endif %}
+
+<script src="{% static 'halaqat/js/circles_order.js' %}?v=1"></script>
+{% endblock %}
