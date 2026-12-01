@@ -1,3 +1,5 @@
+import datetime
+
 from django import forms
 from django.utils import timezone
 from .models import Teacher, Circle, Student, Course
@@ -58,17 +60,57 @@ class StudentForm(forms.ModelForm):
         labels = {
             'name': 'اسم الطالب',
             'circle': 'الحلقة (اتركها فارغة لقائمة الانتظار)',
-            'birth_date': 'تاريخ الميلاد',
+            'birth_date': 'سنة الميلاد',
             'phone': 'رقم الهاتف',
             'notes': 'ملاحظات',
         }
         widgets = {
             'name': forms.TextInput(attrs={'placeholder': 'الاسم الكامل'}),
             'circle': forms.Select(attrs={'required': False}),
-            'birth_date': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
+            # السنة فقط: لا يُطلب اليوم ولا الشهر
+            'birth_date': forms.NumberInput(attrs={
+                'placeholder': str(timezone.localdate().year - 12),
+                'min': 1940, 'max': timezone.localdate().year, 'step': 1,
+                'inputmode': 'numeric'}),
             'phone': forms.TextInput(attrs={'placeholder': 'رقم الهاتف (اختياري)'}),
             'notes': forms.TextInput(attrs={'placeholder': 'رقم ولي الأمر، ملاحظات... (اختياري)'}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # الحقل «سنة» لا «تاريخ»: نستبدله بحقل عدد صحيح يتعامل مع السنة مباشرة،
+        # ونحوّل القيمة المخزّنة (تاريخ كامل) إلى سنتها عند العرض.
+        year = self.instance.birth_date.year if (self.instance and self.instance.pk
+                                                 and self.instance.birth_date) else None
+        self.fields['birth_date'] = forms.IntegerField(
+            label='سنة الميلاد', required=False, min_value=1940,
+            max_value=timezone.localdate().year,
+            widget=forms.NumberInput(attrs={
+                'placeholder': str(timezone.localdate().year - 12),
+                'min': 1940, 'max': timezone.localdate().year, 'step': 1,
+                'inputmode': 'numeric'}),
+            help_text='السنة فقط (مثال: 2013) — لا يُطلب اليوم ولا الشهر.',
+            error_messages={
+                'invalid': 'اكتب سنة الميلاد بأربعة أرقام (مثال: 2013).',
+                'min_value': 'سنة الميلاد يجب أن تكون بعد 1940.',
+                'max_value': 'سنة الميلاد لا يمكن أن تكون في المستقبل.',
+            },
+        )
+        if year:
+            self.initial['birth_date'] = year
+
+    def clean_birth_date(self):
+        """سنة (عدد) ⇒ 1 يناير من تلك السنة؛ يُقبل أيضاً تاريخ كامل من عميل قديم."""
+        value = self.cleaned_data.get('birth_date')
+        if value in (None, ''):
+            return None
+        if hasattr(value, 'year') and not isinstance(value, int):
+            return datetime.date(value.year, 1, 1)
+        year = int(value)
+        this_year = timezone.localdate().year
+        if not (1940 <= year <= this_year):
+            raise forms.ValidationError(f'سنة الميلاد يجب أن تكون بين 1940 و{this_year}.')
+        return datetime.date(year, 1, 1)
 
 
 class WhatsAppAbsentForm(forms.Form):

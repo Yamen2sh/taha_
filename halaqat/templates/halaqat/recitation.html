@@ -141,7 +141,7 @@
           <div class="rc-nameline">
             <a class="student-link rc-name" href="{% url 'student_profile' r.student.id %}">{{ r.student.name }}</a>
             {% if r.last_page %}<span class="mini-tag page" title="آخر صفحة مسمّعة">📖 ص {{ r.last_page }}</span>{% endif %}
-            {% if r.birth_date %}<span class="mini-tag birth" title="تاريخ الميلاد">{{ r.birth_date|date:"Y" }}</span>{% endif %}
+            {% if r.birth_date %}<span class="mini-tag birth" title="سنة الميلاد">{{ r.birth_date|date:"Y" }}</span>{% endif %}
           </div>
           <div class="rc-last" data-last>
             {% if r.last %}{{ r.last.range_display }} · {{ r.last.date|date:"Y-m-d" }}

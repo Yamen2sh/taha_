@@ -38,7 +38,7 @@
   <div class="dn-addform" data-form-kind="student">
     <b>➕ طالب</b>
     <input type="text" name="name" placeholder="اسم الطالب">
-    <input type="date" name="birth_date" title="تاريخ الميلاد (اختياري)">
+    <input type="number" name="birth_date" min="1940" max="{{ today|date:'Y' }}" step="1" inputmode="numeric" placeholder="سنة الميلاد" title="سنة الميلاد (اختياري)">
     <select name="circle_id">
       <option value="park">الحاوية الفارغة (بلا حلقة)</option>
       {% for b in boards %}<option value="{{ b.circle.id }}">{{ b.circle.name }}</option>{% endfor %}
@@ -69,6 +69,11 @@
      title="ورقة «كامل الحلقات» مثل ورقة الحضور">📄 ورقة PDF</a>
   <a class="dn-exp-btn xls" href="{% url 'sort_students_export' 'xlsx' %}"
      title="جدول Excel: ملخّص + ورقة لكل حلقة">📊 جدول Excel</a>
+  <span class="dn-export-sep">|</span>
+  <a class="dn-exp-btn table" href="{% url 'sort_students_export' 'table-pdf' %}"
+     title="جدول واحد مصفوف: الحلقة ثم الأستاذ ثم الطلاب">📋 جدول واحد PDF</a>
+  <a class="dn-exp-btn table" href="{% url 'sort_students_export' 'table-xlsx' %}"
+     title="جدول Excel واحد مصفوف">📋 جدول واحد Excel</a>
 </div>
 
 <div class="dn-hint">

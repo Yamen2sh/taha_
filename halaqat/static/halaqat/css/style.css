@@ -1359,3 +1359,7 @@ label.shake{animation:shakeX .3s 2}
 .dn-exp-btn.pdf:hover{background:#9c453d}
 .dn-exp-btn.xls{background:#3f7d52;color:#fff}
 .dn-exp-btn.xls:hover{background:#346a44}
+
+.dn-export-sep{color:#d8c6a5;font-size:13px;margin:0 2px}
+.dn-exp-btn.table{background:#fff;color:#7a5a2e;border-color:#e0cdb0}
+.dn-exp-btn.table:hover{background:#f7efdf}

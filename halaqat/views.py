@@ -1486,7 +1486,7 @@ def send_all_data_telegram(request):
     # ── ورقة 3: الطلاب ────────────────────────────────────────
     ws_students = wb.create_sheet('الطلاب')
     _style_sheet(ws_students,
-                 ['م', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'ملاحظات', 'تاريخ الانضمام', 'تاريخ الميلاد', 'المعرّف', 'معرّف الحلقة'],
+                 ['م', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'ملاحظات', 'تاريخ الانضمام', 'سنة الميلاد', 'المعرّف', 'معرّف الحلقة'],
                  [5, 30, 28, 18, 32, 15, 15, 9, 11])
     for i, s in enumerate(
         Student.objects.select_related('circle').order_by('circle__display_order', 'circle__name', 'name'), 1
@@ -1494,7 +1494,7 @@ def send_all_data_telegram(request):
         ws_students.append([i, s.name, s.circle.name if s.circle else 'بلا حلقة',
                             s.phone or '—', s.notes or '—',
                             timezone.localtime(s.joined_at).date().isoformat(),
-                            s.birth_date.isoformat() if s.birth_date else '—',
+                            s.birth_date.year if s.birth_date else '—',
                             s.id, s.circle_id])
 
     # ── ورقة 4: سجل حضور الحلقات ─────────────────────────────
@@ -2488,6 +2488,28 @@ def _norm_ar(s):
     return ' '.join(s.split()).lower()
 
 
+def _birth_from_input(raw):
+    """
+    سنة الميلاد من إدخال المستخدم ⇒ تاريخ (1 يناير).
+    يقبل سنة فقط («2013»)، أو تاريخاً كاملاً من عميل قديم فيأخذ سنته.
+    يعيد None إن كان الإدخال فارغاً، ويرفع ValueError إن كان غير صالح.
+    """
+    raw = (raw or '').strip()
+    if not raw:
+        return None
+    if re.fullmatch(r'\d{4}', raw):
+        year = int(raw)
+    else:
+        d = _parse_iso(raw)
+        if d is None:
+            raise ValueError('سنة الميلاد غير صالحة')
+        year = d.year
+    this_year = timezone.localdate().year
+    if not (1940 <= year <= this_year):
+        raise ValueError(f'سنة الميلاد يجب أن تكون بين 1940 و{this_year}')
+    return datetime.date(year, 1, 1)
+
+
 def _parse_iso(s):
     try:
         return datetime.date.fromisoformat((s or '').strip())
@@ -3225,7 +3247,11 @@ def sort_students_add(request):
         circle = None if parking else Circle.objects.filter(pk=_pk_or_none(circle_raw)).first()
         if not parking and circle is None:
             return JsonResponse({'ok': False, 'error': 'اختر الحلقة'}, status=400)
-        birth = _parse_iso((request.POST.get('birth_date') or '').strip())
+        # سنة الميلاد فقط: رقم السنة يُحوَّل إلى 1 يناير، ولا يُقبل تاريخ كامل من عميل قديم
+        try:
+            birth = _birth_from_input(request.POST.get('birth_date'))
+        except ValueError as exc:
+            return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
         # الحاوية الفارغة تحتاج حلقة مرجعية (الحقل إلزامي) — نستخدم أول حلقة مع وضع الطالب «مؤقتاً»
         # «قائمة الانتظار»: يُسجَّل بلا حلقة إطلاقاً (لا حاجة لأي حلقة موجودة).
         waiting = (request.POST.get('circle_id') or '').strip() == 'waiting'
@@ -4026,9 +4052,10 @@ def waiting_student_add(request):
     if not name:
         return JsonResponse({'ok': False, 'error': 'اسم الطالب مطلوب'}, status=400)
 
-    birth = _parse_iso((request.POST.get('birth_date') or '').strip())
-    if (request.POST.get('birth_date') or '').strip() and birth is None:
-        return JsonResponse({'ok': False, 'error': 'تاريخ الميلاد غير صالح'}, status=400)
+    try:
+        birth = _birth_from_input(request.POST.get('birth_date'))
+    except ValueError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
 
     student = Student.objects.create(
         name=name,
@@ -4156,6 +4183,16 @@ def sort_students_export(request, fmt):
         content = sort_xlsx(data)
         ctype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         ext, name = 'xlsx', 'جدول الحلقات'
+    elif fmt == 'table-pdf':
+        # جدول واحد مصفوف: اسم الحلقة | اسم الأستاذ | الطلاب بالترتيب
+        from .pdf_reports import build_sort_table_pdf
+        content, ctype, ext = build_sort_table_pdf(data), 'application/pdf', 'pdf'
+        name = 'جدول الحلقات'
+    elif fmt in ('table-xlsx', 'table-excel'):
+        from .pdf_reports import sort_table_xlsx
+        content = sort_table_xlsx(data)
+        ctype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        ext, name = 'xlsx', 'جدول الحلقات'
     else:
         return JsonResponse({'ok': False, 'error': 'صيغة غير مدعومة'}, status=400)
 
@@ -4164,3 +4201,58 @@ def sort_students_export(request, fmt):
     resp['Content-Disposition'] = (f'attachment; filename="sort_{stamp}.{ext}"; '
                                    f"filename*=UTF-8''{quote(name)}_{stamp}.{ext}")
     return resp
+
+
+# ── ترتيب الحلقات بالسحب والإفلات (يضبط display_order) ────────────────────
+@login_required
+def circles_order_page(request):
+    """
+    واجهة ترتيب الحلقات: بطاقة لكل حلقة تُسحب لتغيير موضعها، والرقم (1، 2، 3…)
+    هو display_order — ترتيب ظهورها في كل اللوحات والقوائم.
+    """
+    circles = list(Circle.objects.select_related('teacher').order_by('display_order', 'name', 'id'))
+    rows = []
+    for i, c in enumerate(circles, 1):
+        rows.append({
+            'circle': c,
+            'order': i,
+            'students': c.students.filter(parked_at__isnull=True, withdrawn_at__isnull=True).count(),
+            'teacher': c.teacher.name if c.teacher else '',
+        })
+    return render(request, 'halaqat/circles_order.html', {
+        'rows': rows,
+        'circles': circles,
+        'total': len(rows),
+        'active_nav': 'admin',
+    })
+
+
+@login_required
+@require_POST
+def circles_reorder(request):
+    """
+    يحفظ الترتيب الجديد: order[] = معرّفات الحلقات بترتيبها الجديد (الأول ⇒ 1).
+    يعيد الترتيب المعتمد، متجاهلاً أي معرّف حلقة محذوفة.
+    """
+    raw = request.POST.getlist('order[]') or request.POST.getlist('order') or []
+    ids = [i for i in (_pk_or_none(x) for x in raw) if i]
+    if not ids:
+        return JsonResponse({'ok': False, 'error': 'لا ترتيب مُرسل'}, status=400)
+
+    existing = list(Circle.objects.filter(id__in=ids).values_list('id', flat=True))
+    # الحلقات التي لم تُرسل تبقى بعد المُرسلة بترتيبها الحالي (لا تُفقد)
+    rest = list(Circle.objects.exclude(id__in=existing)
+                .order_by('display_order', 'name', 'id').values_list('id', flat=True))
+    ordered = [i for i in ids if i in existing] + rest
+
+    with transaction.atomic():
+        for pos, cid in enumerate(ordered, 1):
+            Circle.objects.filter(pk=cid).update(display_order=pos)
+    cache_utils.invalidate_reference()    # قوائم الحلقات تأتي من الكاش — نُبطله ليظهر الترتيب فوراً
+
+    _log_admin_action(request, '↕️ إعادة ترتيب الحلقات: ' +
+                      ' ← '.join(Circle.objects.filter(pk__in=ordered[:6])
+                                 .order_by('display_order').values_list('name', flat=True)))
+    return JsonResponse({'ok': True, 'order': ordered,
+                         'names': list(Circle.objects.filter(pk__in=ordered)
+                                       .order_by('display_order').values_list('name', flat=True))})

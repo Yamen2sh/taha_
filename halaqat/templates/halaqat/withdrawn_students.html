@@ -62,7 +62,7 @@
     <div class="wd-meta">
       في الانتظار منذ <b>{% if w.since %}{{ w.since|date:'Y-m-d' }}{% else %}—{% endif %}</b><br>
       {% if w.phone %}هاتف: <b dir="ltr">{{ w.phone }}</b><br>{% endif %}
-      {% if w.birth_date %}تاريخ الميلاد: <b>{{ w.birth_date|date:'Y-m-d' }}</b><br>{% endif %}
+      {% if w.birth_date %}سنة الميلاد: <b>{{ w.birth_date|date:'Y' }}</b><br>{% endif %}
       {% if w.notes %}ملاحظات: {{ w.notes }}<br>{% endif %}
       بلا حلقة — <b>لا سجلات حضور أو غياب</b>
     </div>

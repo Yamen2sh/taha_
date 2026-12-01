@@ -128,8 +128,10 @@ class Student(models.Model):
         on_delete=models.SET_NULL, null=True, blank=True, related_name='students',
     )
     notes = models.CharField('ملاحظات', max_length=255, blank=True)
-    birth_date = models.DateField('تاريخ الميلاد', null=True, blank=True,
-                                  help_text='يُستخدم لحساب العمر وفرز الطلاب في الإحصائيات.')
+    # تاريخ الميلاد يُدخَل **بالسنة فقط** (لا يوم ولا شهر). يحتفظ الحقل بصيغة تاريخ
+    # (1 يناير من السنة) للتوافق مع بقية النظام والإحصاءات، والواجهة تعرض السنة وحدها.
+    birth_date = models.DateField('سنة الميلاد', null=True, blank=True,
+                                  help_text='السنة فقط — لا يُطلب اليوم ولا الشهر.')
     # الحاوية المؤقتة في لوحة الفرز: الطالب يبقى في حلقته في قاعدة البيانات لكنه يُخفى
     # من صفحات الحضور/التسميع حتى يُسحب إلى حلقة أخرى (parked_at = وقت الوضع).
     parked_at = models.DateTimeField('موضوع في الحاوية المؤقتة', null=True, blank=True)
@@ -171,7 +173,7 @@ class Student(models.Model):
 
     @property
     def age(self):
-        """العمر بالسنوات الكاملة (None إن لم يُحدَّد تاريخ الميلاد)."""
+        """العمر بالسنوات الكاملة من سنة الميلاد (None إن لم تُحدَّد)."""
         if not self.birth_date:
             return None
         return age_from_birth_date(self.birth_date)
@@ -202,6 +204,14 @@ class Student(models.Model):
     @property
     def birth_year(self):
         return self.birth_date.year if self.birth_date else None
+
+    @staticmethod
+    def date_from_year(year):
+        """سنة الميلاد → تاريخ (1 يناير) — التخزين يبقى تاريخاً، والعرض بالسنة وحدها."""
+        try:
+            return datetime.date(int(year), 1, 1)
+        except (TypeError, ValueError):
+            return None
 
     def last_recitation(self):
         return self.recitations.order_by('-date', '-id').first()
