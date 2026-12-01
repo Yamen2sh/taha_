@@ -2519,8 +2519,11 @@ def _parse_iso(s):
 
 def _first_record_date():
     from django.db.models import Min
-    dates = [m.objects.aggregate(d=Min('date'))['d'] for m in
-             (Attendance, TeacherAttendance, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance)]
+    # سجلات الطلاب تُحسب للمسنَدين لحلقة فقط (المفصول والمنتظر لا يؤثران في المدى الزمني)
+    dates = [Attendance.objects.filter(student__circle__isnull=False)
+             .aggregate(d=Min('date'))['d']]
+    dates += [m.objects.aggregate(d=Min('date'))['d'] for m in
+              (TeacherAttendance, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance)]
     dates = [d for d in dates if d]
     return min(dates) if dates else None
 
@@ -2541,7 +2544,7 @@ def _stats_context(request, top_limit=None, paginate=False):
             end = start.replace(day=calendar.monthrange(y, m)[1])
         except (ValueError, TypeError):
             pass
-    first_record = cache_utils.stats_cached('first_record', _first_record_date) or today
+    first_record = cache_utils.stats_cached('first_record:v2', _first_record_date) or today
     if not start:
         start = first_record                       # افتراضياً: من أول تاريخ مسجّل
     if not end:
@@ -2609,22 +2612,34 @@ def _stats_context(request, top_limit=None, paginate=False):
     def _build_bundle():
         """الحساب الثقيل: مصادر السجلات → إحصائيات الطلاب/الكادر/السبر. يُخزَّن في الكاش لكل مجموعة فلاتر."""
         # ── مصادر البيانات حسب النطاق ──
-        att_qs = Attendance.objects.filter(**age_q)
+        # الإحصائيات تخصّ **الطلاب المسنَدين لحلقة فعلاً** فقط:
+        # المفصولون وقائمة الانتظار والموقوفون في الحاوية الفارغة لا يدخلون أي رقم.
+        enrolled = {'student__circle__isnull': False,
+                    'student__withdrawn_at__isnull': True,
+                    'student__parked_at__isnull': True}
+        att_qs = Attendance.objects.filter(**enrolled, **age_q)
         # expected = (استعلام، حقل المجموعة) تُستخرج منه أيام الدوام الفعلية لكل حلقة/دورة
-        circle_days = Attendance.objects.filter(circle=circle) if circle else Attendance.objects.all()
-        student_sources = [dict(qs=att_qs, label='@circle__name', prefix='حلقة ',
-                                pid='student_id', pname='student__name', psub='circle__name',
-                                group='circle_id', expected=(circle_days, 'circle_id'), exclusive=True)]
+        circle_days = (Attendance.objects.filter(circle=circle, **enrolled) if circle
+                       else Attendance.objects.filter(**enrolled))
+        # حلقة الطالب تُؤخذ من **موضعه الحالي** (student.circle) لا من حلقة السجل القديم،
+        # وإلا ظهر الطالب المنتقل تحت حلقته السابقة وضاعت أرقامه من حلقته الجديدة.
+        # اسم الحلقة المعروض = حلقة الطالب **الحالية**، بينما «أيام الدوام المتوقعة» تبقى
+        # مجموعة بحلقة السجل نفسه (هكذا سُجّل الدوام فعلاً)، وإلا فُقدت أيام الحلقة القديمة.
+        student_sources = [dict(qs=att_qs, label='@student__circle__name', prefix='حلقة ',
+                                pid='student_id', pname='student__name', psub='student__circle__name',
+                                group='circle_id', expected=(circle_days, 'circle_id'),
+                                exclusive=True)]
         staff_sources = [dict(qs=TeacherAttendance.objects.all(), label='@circle__name', prefix='حلقة ',
                               pid='teacher_id', pname='teacher__name',
                               group='circle_id', expected=(circle_days, 'circle_id'))]
         if circle:
-            student_sources[0]['qs'] = att_qs.filter(circle=circle)
+            # نطاق الحلقة يتبع **حلقة الطالب الحالية** لا حلقة السجل القديم
+            student_sources[0]['qs'] = att_qs.filter(student__circle=circle)
             staff_sources[0]['qs'] = TeacherAttendance.objects.filter(circle=circle)
         else:
-            student_sources.append(dict(qs=CourseAttendance.objects.filter(**age_q), label='@course__name', prefix='دورة ',
+            student_sources.append(dict(qs=CourseAttendance.objects.filter(**enrolled, **age_q), label='@course__name', prefix='دورة ',
                                         pid='student_id', pname='student__name', psub='student__circle__name',
-                                        group='course_id', expected=(CourseAttendance.objects.all(), 'course_id')))
+                                        group='course_id', expected=(CourseAttendance.objects.filter(**enrolled), 'course_id')))
             staff_sources.append(dict(qs=CourseTeacherAttendance.objects.all(), label='@course__name', prefix='دورة ',
                                       pid='teacher_id', pname='teacher__name',
                                       group='course_id', expected=(CourseAttendance.objects.all(), 'course_id')))
@@ -2642,7 +2657,8 @@ def _stats_context(request, top_limit=None, paginate=False):
                 sid: {'age': age_from_birth_date(bd, today) if bd else None, 'circle_order': order.get(cid, 9999),
                       'sabr': sabr_counts.get(sid, 0),
                       'joined': timezone.localtime(ja).date() if ja else None}
-                for sid, bd, cid, ja in Student.objects.values_list('id', 'birth_date', 'circle_id', 'joined_at')
+                for sid, bd, cid, ja in (Student.objects.in_circles()
+                        .values_list('id', 'birth_date', 'circle_id', 'joined_at'))
             }
 
         students_base = (_stats_population_base(student_sources, start, end, student_meta=student_meta)
@@ -2652,11 +2668,13 @@ def _stats_context(request, top_limit=None, paginate=False):
             'students': students_base,
             'staff': staff_base,
             'sabr': _sabr_stats(start, end, circle, age_q, circles) if who in ('students', 'both') else None,
-            'has_birth_dates': Student.objects.filter(birth_date__isnull=False).exists(),
+            'has_birth_dates': Student.objects.in_circles()
+                    .filter(birth_date__isnull=False).exists(),
         }
 
     bundle = cache_utils.stats_cached(
-        f'bundle:{start}:{end}:{scope}:{who}:{age_min}:{age_max}:{today}', _build_bundle)
+        # v2: الإحصاءات تُحسب للمسنَدين لحلقات فقط وبحلقة الطالب الحالية — مفتاح جديد
+        f'bundle:v2:{start}:{end}:{scope}:{who}:{age_min}:{age_max}:{today}', _build_bundle)
 
     try:
         page = int(g.get('page') or 1)
@@ -2722,7 +2740,8 @@ def _sabr_stats(start, end, circle, age_q, circles):
     """إحصائيات السبر ضمن الفترة والنطاق: العدد، نسبة الطلاب الذين سُبِروا، حسب الحلقة، وحسب الشهر."""
     from collections import Counter, defaultdict
     sq = {k.replace('student__', ''): v for k, v in age_q.items()}
-    students = Student.objects.filter(**sq)
+    # السبر يخصّ الطلاب المسنَدين لحلقة فقط — لا مفصول ولا منتظر ولا موقوف
+    students = Student.objects.in_circles().filter(**sq)
     if circle:
         students = students.filter(circle=circle)
     stu = dict(students.values_list('id', 'circle_id'))
@@ -3143,6 +3162,8 @@ def sort_students_move(request):
             circle=None, parked_at=None,
             waiting_since=student.waiting_since or timezone.now(),
             updated_at=timezone.now())
+        cache_utils.invalidate_reference()   # update() لا يُطلق post_save
+        cache_utils.invalidate_stats()
         _log_student_move(request, f'{student.name}: إلى قائمة الانتظار (من «{old.name if old else "بلا حلقة"}»)')
         return JsonResponse({
             'ok': True,
@@ -3178,6 +3199,7 @@ def sort_students_move(request):
             if changed:
                 student.save(update_fields=['circle', 'parked_at', 'updated_at'])
         if changed:
+            cache_utils.invalidate_stats()
             _log_student_move(request, (f'{student.name}: من قائمة الانتظار إلى «{target.name}»'
                                         if was_waiting
                                         else f'{student.name}: «{old.name}» ← «{target.name}»'))
@@ -4029,6 +4051,8 @@ def withdrawn_student_reinstate(request):
     student.reinstate(circle=circle)
     if park:
         Student.objects.filter(pk=student.id).update(parked_at=timezone.now())
+        cache_utils.invalidate_reference()   # update() لا يُطلق post_save
+        cache_utils.invalidate_stats()
 
     _log_admin_action(
         request,

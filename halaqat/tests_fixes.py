@@ -11,6 +11,7 @@
   • بطاقات الحلقات تحسب الأستاذ البديل يوم الربط المؤقت، وتصدير CSV يتجاهل الموضوعين في الحاوية.
   • Gemini: النماذج القديمة تُستبدل تلقائياً عند 404، إعادة المحاولة للأعطال العابرة، ومستوى التفكير.
   • استيراد SQLite: يفهم صيغ التواريخ المختلفة، يحفظ أختام الوقت الأصلية، ويرفض القيم الإلزامية الفارغة برسالة واضحة.
+  • الإحصاءات تحسب المسنَدين لحلقات فقط (لا مفصول/منتظر/موقوف) وتتبع حلقة الطالب الحالية بعد النقل.
 """
 import datetime
 import json
@@ -521,3 +522,104 @@ class SqliteImportTests(TestCase):
             self.assertIn(repr(bad), message)
             self.assertEqual(list(Teacher.objects.values_list('name', flat=True)), ['قديم'])
             self.assertEqual(Attendance.objects.count(), 0)
+
+
+class StatsEnrolledOnlyTests(TestCase):
+    """الإحصاءات تخصّ الطلاب المسنَدين لحلقة فقط، وتتبع حلقة الطالب الحالية لا القديمة.
+
+    يعالج هذا الاختبار بلاغ المستخدم: بعد تعديل حلقات الطلاب اختلّت الأرقام،
+    فكان المنتقل يُحتسب على حلقته القديمة، والمفصول/المنتظر/الموقوف يدخلون في المجاميع.
+    """
+
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from django.test import Client
+        User = get_user_model()
+        self.user = User.objects.create_superuser('statsuite', password='pass12345')
+        self.client = Client()
+        self.client.force_login(self.user)
+        self.today = timezone.localdate()
+        self.teacher = Teacher.objects.create(name='أ. اختبار')
+        self.a = Circle.objects.create(name='حلقة ألف', teacher=self.teacher, display_order=1)
+        self.b = Circle.objects.create(name='حلقة باء', teacher=self.teacher, display_order=2)
+        self.days = [self.today - datetime.timedelta(days=i) for i in (1, 2, 3)]
+        cache_utils.invalidate_stats()
+
+    def _att(self, student, circle, status='present', days=None):
+        for d in (days if days is not None else self.days):
+            Attendance.objects.create(student=student, circle=circle, date=d, status=status)
+
+    def _people(self, scope=None):
+        from django.http import HttpRequest, QueryDict
+        req = HttpRequest()
+        req.GET = QueryDict(f'scope={scope}' if scope else '')
+        ctx = views._stats_context(req, paginate=False)
+        return ctx, {p['name']: p for p in ctx['students_stats']['people']}
+
+    def test_withdrawn_waiting_parked_are_excluded(self):
+        inside = Student.objects.create(name='داخل', circle=self.a)
+        self._att(inside, self.a)
+        gone = Student.objects.create(name='مفصول', circle=None, withdrawn_at=timezone.now())
+        self._att(gone, self.a, status='absent')
+        waiting = Student.objects.create(name='منتظر', circle=None, waiting_since=timezone.now())
+        parked = Student.objects.create(name='موقوف', circle=None, parked_at=timezone.now())
+        self._att(parked, self.a)
+        cache_utils.invalidate_stats()
+
+        ctx, people = self._people()
+        self.assertEqual(set(people), {'داخل'})
+        # المجاميع نفسها لا تحوي سجلات المستبعَدين
+        self.assertEqual(ctx['students_stats']['people'][0]['expected'], len(self.days))
+        self.assertEqual(ctx['sabr_stats']['students'], 1)
+
+    def test_moved_student_appears_under_current_circle_only(self):
+        stayer = Student.objects.create(name='مقيم', circle=self.a)
+        mover = Student.objects.create(name='منتقل', circle=self.a)
+        self._att(stayer, self.a)
+        self._att(mover, self.a)          # سجلاته وُلدت وهو في «ألف»
+        mover.circle = self.b             # ثم انتقل إلى «باء»
+        mover.save()
+        cache_utils.invalidate_stats()
+
+        _, in_a = self._people(self.a.id)
+        _, in_b = self._people(self.b.id)
+        self.assertEqual(set(in_a), {'مقيم'})
+        self.assertEqual(set(in_b), {'منتقل'})   # كان يظهر سابقاً تحت «ألف»
+        # حضوره التاريخي لم يُفقد بعد النقل
+        self.assertEqual(in_b['منتقل']['present'], len(self.days))
+
+    def test_move_endpoint_invalidates_cached_stats(self):
+        """`Student.save()` يُطلق إشارة، لكن `.update()` لا يُطلقها — فنتأكد من الإبطال الفعلي."""
+        stayer = Student.objects.create(name='مقيم', circle=self.a)
+        mover = Student.objects.create(name='منتقل', circle=self.a)
+        self._att(stayer, self.a)
+        self._att(mover, self.a)
+        cache_utils.invalidate_stats()
+
+        _, before = self._people(self.a.id)      # يملأ الكاش
+        self.assertEqual(set(before), {'مقيم', 'منتقل'})
+
+        resp = self.client.post('/admin-panel/sort-students/move/',
+                                {'student_id': mover.id, 'circle_id': self.b.id})
+        self.assertEqual(resp.status_code, 200)
+
+        _, after_a = self._people(self.a.id)     # بلا إبطال يدوي
+        self.assertEqual(set(after_a), {'مقيم'})
+        _, after_b = self._people(self.b.id)
+        self.assertEqual(set(after_b), {'منتقل'})
+
+    def test_stats_page_and_pdf_exclude_non_enrolled(self):
+        inside = Student.objects.create(name='داخل', circle=self.a)
+        self._att(inside, self.a)
+        gone = Student.objects.create(name='مفصول', circle=None, withdrawn_at=timezone.now())
+        self._att(gone, self.a)
+        waiting = Student.objects.create(name='منتظر', circle=None, waiting_since=timezone.now())
+        cache_utils.invalidate_stats()
+
+        html = self.client.get('/stats/').content.decode()
+        self.assertIn('داخل', html)
+        for hidden in ('مفصول', 'منتظر'):
+            self.assertNotIn(hidden, html)
+        pdf = self.client.get('/stats/pdf/')
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf['Content-Type'], 'application/pdf')
