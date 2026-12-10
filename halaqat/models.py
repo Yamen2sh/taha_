@@ -77,7 +77,12 @@ class Circle(models.Model):
         return bool(self.substitute_teacher_id and self.substitute_date and date and self.substitute_date == date)
 
     def current_students(self):
-        """الطلاب المسنَدون لهذه الحلقة **الآن** (لا مفصول، لا موقوف في الحاوية)."""
+        """
+        الطلاب **الموجودون فعلاً في الحلقة الآن**: لا مفصول، لا موقوف في الحاوية.
+
+        هذا هو التعريف الوحيد المعتمد في كل الصفحات والإحصائيات والتصدير — فالفصل لا
+        يحذف السجل لكنه يُخرج الطالب من كل عدد ومن كل قائمة ومن كل نسبة.
+        """
         return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True)
 
     def current_student_count(self):
@@ -374,9 +379,17 @@ class Course(models.Model):
     def __str__(self):
         return self.name
 
+    def current_students(self):
+        """الطلاب الموجودون فعلاً في الدورة: لا مفصول، لا موقوف في الحاوية."""
+        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True)
+
+    def current_student_count(self):
+        return self.current_students().count()
+
     @property
     def student_count(self):
-        return self.students.count()
+        """عدد الموجودين فعلاً (المفصول والموقوف مستبعَدون من كل عدد)."""
+        return self.current_students().count()
 
     def attendance_rate(self, days=30):
         since = timezone.localdate() - datetime.timedelta(days=days)
@@ -388,8 +401,8 @@ class Course(models.Model):
         return round((present / total) * 100)
 
     def attendance_progress(self, date):
-        """هل تم تسجيل حضور جميع المشاركين (+الأساتذة إن وُجدوا) في هذا التاريخ؟"""
-        total = self.student_count
+        """هل تم تسجيل حضور جميع المشاركين الموجودين (+الأساتذة إن وُجدوا) في هذا التاريخ؟"""
+        total = self.current_student_count()
         recorded = CourseAttendance.objects.filter(course=self, date=date).count()
         teacher_count = self.teachers.count()
         total += teacher_count

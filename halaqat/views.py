@@ -266,7 +266,7 @@ def circle_detail(request, circle_id):
     if not can_use_circle(request.user, circle.id):
         messages.error(request, 'هذه الحلقة ليست ضمن حلقاتك.')
         return redirect('recitation_page')
-    students = circle.students.filter(parked_at__isnull=True)
+    students = circle.current_students()          # المفصولون والموقوفون خارج القائمة وكل عدد
 
     # تحديد التاريخ المعروض (اليوم افتراضياً، أو من ?date=YYYY-MM-DD)
     date_str = request.GET.get('date')
@@ -365,7 +365,9 @@ def save_attendance(request, circle_id):
         entity_pk = _pk_or_none(entity_id)
         if entity_pk is None:
             return JsonResponse({'ok': False, 'error': 'معرّف غير صالح'}, status=400)
-        student = get_object_or_404(Student, pk=entity_pk, circle=circle)
+        # المفصول والموقوف خارج الحلقة: لا يُسجَّل لهما حضور من صفحتها
+        student = get_object_or_404(Student, pk=entity_pk, circle=circle,
+                                    withdrawn_at__isnull=True, parked_at__isnull=True)
         Attendance.objects.update_or_create(
             student=student, date=selected_date,
             defaults={'status': status},
@@ -427,7 +429,7 @@ def courses_list(request):
 @login_required
 def course_detail(request, course_id):
     course = get_object_or_404(Course, pk=course_id)
-    students = course.students.select_related('circle').order_by('name')
+    students = course.current_students().select_related('circle').order_by('name')
 
     date_str = request.GET.get('date')
     if date_str:
@@ -524,7 +526,7 @@ def save_course_attendance(request, course_id):
         )
     else:
         student = get_object_or_404(Student, pk=entity_pk)
-        if not course.students.filter(pk=student.pk).exists():
+        if not course.current_students().filter(pk=student.pk).exists():
             return JsonResponse({'ok': False, 'error': 'الطالب ليس ضمن هذه الدورة'}, status=400)
         CourseAttendance.objects.update_or_create(
             student=student, course=course, date=selected_date,
@@ -1446,7 +1448,7 @@ def export_course_attendance_csv(request):
             a.student_id: a.get_status_display()
             for a in CourseAttendance.objects.filter(course=course, date=selected_date)
         }
-        for student in course.students.all():
+        for student in course.current_students():
             status_display = existing.get(student.id, 'لم يُسجَّل')
             writer.writerow([
                 course.name,
@@ -1530,8 +1532,10 @@ def send_all_data_telegram(request):
                  ['م', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'رقم احتياطي ١', 'رقم احتياطي ٢',
                   'ملاحظات', 'تاريخ الانضمام', 'سنة الميلاد', 'المعرّف', 'معرّف الحلقة'],
                  [5, 30, 28, 18, 16, 16, 32, 15, 15, 9, 11])
+    # ورقة الطلاب: الموجودون فعلاً فقط (المفصولون خارج كل عدد وقائمة)
     for i, s in enumerate(
-        Student.objects.select_related('circle').order_by('circle__display_order', 'circle__name', 'name'), 1
+        Student.objects.in_circles().select_related('circle')
+        .order_by('circle__display_order', 'circle__name', 'name'), 1
     ):
         ws_students.append([i, s.name, s.circle.name if s.circle else 'بلا حلقة',
                             s.phone or '—', s.phone_alt1 or '—', s.phone_alt2 or '—', s.notes or '—',
@@ -2978,7 +2982,7 @@ def teacher_links_page(request):
         'teacher': c.teacher,
         'substitute': c.substitute_teacher,
         'substitute_date': c.substitute_date,
-        'students': c.students.filter(parked_at__isnull=True).count(),
+        'students': c.current_student_count(),
     } for c in circles]
     return render(request, 'halaqat/teacher_links.html', {
         'active_nav': 'admin',
@@ -3496,7 +3500,7 @@ def sort_students_circle_delete_info(request):
     circle = get_object_or_404(Circle, pk=cid)
     return JsonResponse({'ok': True, 'circle': {
         'id': circle.id, 'name': circle.name,
-        'students': circle.students.count(),
+        'students': circle.current_student_count(),
         'teacher': circle.teacher.name if circle.teacher else '',
     }})
 

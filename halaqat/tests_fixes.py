@@ -18,6 +18,8 @@
   • تصدير جهات الاتصال/Excel واستيراد الأرقام (الفارغ لا يمسح).
   • نطاق حساب الأستاذ: حلقاته فقط؛ المدير يرى الكل.
   • «الدورات القرآنية»: تاغات حلقات صغيرة بدل البطاقات الكبيرة.
+  • المفصولون وقائمة الانتظار والموقوفون خارج كل إحصاء وعدد وقائمة (الحلقات، الدورات،
+    صفحاتهما، CSV، السبر، الرئيسية، الدورات القرآنية، ومساعد الإحصاء).
 """
 import datetime
 import json
@@ -881,3 +883,128 @@ class RecitationCircleTagsTests(TestCase):
         self.assertIn('class="ctag', html)
         self.assertNotIn('class="circle-card', html)
         self.assertNotIn('class="circles-grid"', html)
+
+
+class WithdrawnExcludedEverywhereTests(TestCase):
+    """المفصولون وقائمة الانتظار والموقوفون خارج **كل** إحصاء وعدد وقائمة.
+
+    طلب المستخدم: «اجعل كافة الإحصائيات على الطلاب الموجودين الآن بقاعدة البيانات،
+    لا داعي للطلاب المفصولين». الفصل لا يحذف سجل الطالب، فكان يُظهر في أعداد
+    الحلقات والدورات وصفحاتهما وتصدير الدورات.
+    """
+
+    def setUp(self):
+        from django.test import Client
+        from halaqat.models import Course, CourseAttendance, Sabr
+        User = get_user_model()
+        self.user = User.objects.create_superuser('excluser', password='pass12345')
+        self.client = Client(); self.client.force_login(self.user)
+        self.today = timezone.localdate()
+        self.days = [self.today - datetime.timedelta(days=i) for i in (1, 2, 3)]
+        self.teacher = Teacher.objects.create(name='أ. استبعاد')
+        self.circle = Circle.objects.create(name='حلقة استبعاد', teacher=self.teacher, display_order=1)
+        self.other = Circle.objects.create(name='حلقة أخرى', teacher=self.teacher, display_order=2)
+
+        self.inside = Student.objects.create(name='حاضر_داخل', circle=self.circle)
+        for d in self.days:
+            Attendance.objects.create(student=self.inside, date=d, status='present')
+        Sabr.objects.create(student=self.inside, date=self.today)
+
+        self.gone = Student.objects.create(name='مسحوب_كليا', circle=self.circle)
+        for d in self.days:
+            Attendance.objects.create(student=self.gone, date=d, status='present')
+        Sabr.objects.create(student=self.gone, date=self.today)
+        self.gone.withdraw(reason='اختبار')
+
+        self.waiter = Student.objects.create(name='منتظر_كليا', circle=None,
+                                             waiting_since=timezone.now())
+        self.parked = Student.objects.create(name='موقوف_كليا', circle=None, parked_at=timezone.now())
+
+        self.course = Course.objects.create(name='دورة استبعاد')
+        self.course.teachers.add(self.teacher)
+        self.course.students.add(self.inside, self.gone)
+        CourseAttendance.objects.create(student=self.inside, course=self.course,
+                                        date=self.today, status='present')
+        CourseAttendance.objects.create(student=self.gone, course=self.course,
+                                        date=self.today, status='present')
+        cache_utils.invalidate_all()
+
+    def _assert_clean(self, text, label):
+        for name in ('مسحوب_كليا', 'منتظر_كليا', 'موقوف_كليا'):
+            self.assertNotIn(name, text, msg=f'ظهر «{name}» في {label}')
+
+    # ── الأعداد ──
+    def test_counts_exclude_not_enrolled(self):
+        self.assertEqual(self.circle.current_student_count(), 1)
+        self.assertEqual(self.circle.student_count, 1)
+        self.assertEqual(self.course.current_student_count(), 1)
+        self.assertEqual(self.course.student_count, 1)
+
+    def test_circle_page_lists_only_enrolled(self):
+        html = self.client.get(f'/circles/{self.circle.id}/').content.decode()
+        self.assertIn('حاضر_داخل', html)
+        self._assert_clean(html, 'صفحة الحلقة')
+
+    def test_course_page_lists_only_enrolled(self):
+        html = self.client.get(f'/courses/{self.course.id}/').content.decode()
+        self.assertIn('حاضر_داخل', html)
+        self._assert_clean(html, 'صفحة الدورة')
+
+    def test_course_csv_excludes_not_enrolled(self):
+        body = self.client.get('/export/course-attendance/').content.decode()
+        self.assertIn('حاضر_داخل', body)
+        self._assert_clean(body, 'CSV الدورات')
+
+    # ── الإحصاءات ──
+    def test_stats_page_and_sources_exclude_not_enrolled(self):
+        html = self.client.get('/stats/').content.decode()
+        self.assertIn('حاضر_داخل', html)
+        self._assert_clean(html, 'صفحة الإحصاءات')
+        # أرقام المصادر لا تحوي سجلات المفصول (3 أيام للداخل فقط لا 6)
+        import json
+        import re as _re
+        m = _re.search(r'id="students-sources"[^>]*>(.*?)</script>', html, _re.S)
+        sources = json.loads(m.group(1)) if m else []
+        circle_src = next((s for s in sources if s['label'] == self.circle.name), None)
+        self.assertIsNotNone(circle_src)
+        self.assertEqual(circle_src['total'], len(self.days))
+
+    def test_sabr_stats_exclude_not_enrolled(self):
+        from django.http import HttpRequest
+        ctx = views._stats_context(HttpRequest(), paginate=False)
+        self.assertEqual(ctx['sabr_stats']['students'], 1)      # طالب واحد فقط
+        self.assertEqual(ctx['sabr_stats']['done'], 1)
+        self.assertEqual(ctx['sabr_stats']['count'], 1)         # سبر المفصول غير محتسَب
+
+    def test_stats_assistant_excludes_not_enrolled(self):
+        out = ai_query.run_spec({
+            'subject': 'students', 'date_from': None, 'date_to': None, 'age_min': None, 'age_max': None,
+            'circles': [], 'name_contains': '', 'metrics': ['present', 'absent'], 'conditions': [],
+            'sort_by': 'present', 'sort_dir': 'desc', 'group_by': 'person',
+            'monthly_columns': False, 'title': '', 'limit': 100,
+        })
+        names = [r[0] for r in out['rows']]
+        self.assertEqual(names, ['حاضر_داخل'])
+
+    def test_home_and_recitation_exclude_not_enrolled(self):
+        for path, label in (('/home/', 'الرئيسية'), ('/recitation/', 'الدورات القرآنية')):
+            self._assert_clean(self.client.get(path).content.decode(), label)
+
+    # ── الحماية من التسجيل ──
+    def test_cannot_record_attendance_for_withdrawn_student(self):
+        resp = self.client.post(f'/circles/{self.circle.id}/attendance/save/',
+                                {'entity_type': 'student', 'entity_id': str(self.gone.id),
+                                 'status': 'present'})
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(Attendance.objects.filter(student=self.gone,
+                                                   date=self.today).exclude(
+            date__in=self.days).exists())
+
+    def test_withdrawing_removes_from_stats_immediately(self):
+        from django.http import HttpRequest
+        before = views._stats_context(HttpRequest(), paginate=False)['students_stats']['people']
+        self.assertEqual({p['name'] for p in before}, {'حاضر_داخل'})
+        self.inside.withdraw()
+        cache_utils.invalidate_stats()
+        after = views._stats_context(HttpRequest(), paginate=False)['students_stats']['people']
+        self.assertEqual(after, [])
