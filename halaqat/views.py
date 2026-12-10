@@ -3850,7 +3850,7 @@ def recitation_add(request, student_id):
         if partner:
             twin_notes = f'سرد مع {student.name}'[:255]
             twin = Recitation.objects.create(
-                student=partner, circle=partner.circle,
+                student=partner,
                 date=data['date'], kind=data['kind'], grade=data.get('grade', ''),
                 mode=data['mode'], from_page=data['from_page'], to_page=data['to_page'],
                 surah=data.get('surah'),
