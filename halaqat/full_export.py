@@ -58,13 +58,25 @@ def build_full_export_workbook():
     )
 
     # ---- الطلاب ----
+    # ملاحظة: هذه **نسخة احتياطية** لا إحصاء، فتُصدَّر كل الصفوف (ومنها المفصولون والمنتظرون)
+    # حتى لا تُفقد بيانات عند الاستعادة. عمود «الحالة» يجعل التمييز صريحاً، وكل الأعداد
+    # في النظام (والورقة نفسها أعلاه) مبنية على الموجودين فعلاً فقط.
     students = Student.objects.select_related('circle').order_by('circle__name', 'name')
+    def _state(s):
+        if s.withdrawn_at:
+            return 'مفصول'
+        if s.parked_at:
+            return 'في الحاوية'
+        if s.circle_id is None:
+            return 'قائمة الانتظار'
+        return 'في حلقة'
     _write_sheet(
         wb, 'الطلاب',
-        ['المعرّف', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'رقم احتياطي ١', 'رقم احتياطي ٢',
-         'ملاحظات', 'تاريخ الانضمام'],
+        ['المعرّف', 'اسم الطالب', 'الحلقة', 'الحالة', 'رقم الهاتف', 'رقم احتياطي ١',
+         'رقم احتياطي ٢', 'ملاحظات', 'تاريخ الانضمام'],
         [
-            [s.id, s.name, s.circle.name if s.circle else '', s.phone, s.phone_alt1, s.phone_alt2, s.notes,
+            [s.id, s.name, s.circle.name if s.circle else '', _state(s),
+             s.phone, s.phone_alt1, s.phone_alt2, s.notes,
              s.joined_at.strftime('%Y-%m-%d %H:%M') if s.joined_at else '']
             for s in students
         ],
