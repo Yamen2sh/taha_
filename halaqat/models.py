@@ -78,12 +78,15 @@ class Circle(models.Model):
 
     def current_students(self):
         """
-        الطلاب **الموجودون فعلاً في الحلقة الآن**: لا مفصول، لا موقوف في الحاوية.
+        الطلاب **الموجودون فعلاً في الحلقة الآن**: لا مفصول، لا موقوف في الحاوية،
+        ولا من في قائمة الانتظار (المنتظر بلا حلقة أصلاً، وهذا احتياط لسجل قديم
+        يحمل حلقةً مع waiting_since بلا فصل).
 
         هذا هو التعريف الوحيد المعتمد في كل الصفحات والإحصائيات والتصدير — فالفصل لا
         يحذف السجل لكنه يُخرج الطالب من كل عدد ومن كل قائمة ومن كل نسبة.
         """
-        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True)
+        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True,
+                                    waiting_since__isnull=True)
 
     def current_student_count(self):
         return self.current_students().count()
@@ -380,8 +383,9 @@ class Course(models.Model):
         return self.name
 
     def current_students(self):
-        """الطلاب الموجودون فعلاً في الدورة: لا مفصول، لا موقوف في الحاوية."""
-        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True)
+        """الطلاب الموجودون فعلاً في الدورة: لا مفصول، لا موقوف، لا منتظر."""
+        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True,
+                                    waiting_since__isnull=True)
 
     def current_student_count(self):
         return self.current_students().count()

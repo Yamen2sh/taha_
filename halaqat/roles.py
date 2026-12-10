@@ -117,6 +117,10 @@ class ViewerAccessMiddleware:
     def __call__(self, request):
         user = getattr(request, 'user', None)
         if user is not None and is_viewer(user):
+            # واجهة REST تحرس نفسها بصلاحياتها (IsTeacherOrAdmin) وتردّ 403 JSON،
+            # فلا نحولها إلى إعادة توجيه لصفحة الإحصاءات.
+            if request.path_info.startswith('/api/'):
+                return self.get_response(request)
             try:
                 name = resolve(request.path_info).url_name
             except Resolver404:
