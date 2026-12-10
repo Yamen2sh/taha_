@@ -157,6 +157,8 @@
             title="{% if s.sabr %}آخر سبر: {{ s.sabr.date }}{% if s.sabr.notes %} — {{ s.sabr.notes }}{% endif %} ({{ s.sabr.count }} سبر){% else %}لا سبر مسجّل{% endif %}">
             {% if s.sabr %}{% if s.sabr.days == 0 %}سبر اليوم{% elif s.sabr.days == 1 %}سبر أمس{% else %}سبر {{ s.sabr.days }}ي{% endif %}{% else %}بلا سبر{% endif %}
           </span>
+          <button type="button" class="dn-waitbtn" data-wait-student="{{ s.id }}" data-name="{{ s.name }}"
+            title="تحويل الطالب إلى قائمة الانتظار (يخرج من الحلقة بلا سجلات جديدة، ويبقى سجله كاملاً)">⏳</button>
           <button type="button" class="dn-del" data-del-student="{{ s.id }}" data-name="{{ s.name }}"
             title="وضع في سلة الحذف">✕</button>
         </div>

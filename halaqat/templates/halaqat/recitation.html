@@ -2,6 +2,22 @@
 {% load static %}
 {% block title %}الدورات القرآنية — مسجد طه{% endblock %}
 {% block content %}
+<style>
+  /* تاغات الحلقات: صغيرة، بجانب بعضها، لا تزاحم الأسماء */
+  .circle-tags{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:0 0 14px;padding:9px 12px;
+    background:#fbf8f2;border:1px solid #ece2d2;border-radius:12px}
+  .circle-tags-lbl{font-size:12px;color:#8a7862;font-weight:700;margin-inline-end:2px}
+  .ctag{display:inline-flex;align-items:center;gap:5px;text-decoration:none;background:#fff;
+    border:1px solid #ddd0bd;color:#5d4a35;border-radius:999px;padding:4px 11px;font-size:12.5px;
+    font-weight:600;line-height:1.4;transition:background .12s,border-color .12s,color .12s}
+  .ctag:hover{background:#f3ece0;border-color:#cbb99a}
+  .ctag.on{background:#2f7a4a;border-color:#2f7a4a;color:#fff}
+  .ctag.on .ctag-n{background:rgba(255,255,255,.25);color:#fff}
+  .ctag-n{background:#f1ece1;color:#6b5844;border-radius:999px;padding:0 6px;font-size:11px;font-weight:700}
+  .ctag-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+  .ctag-dot.ok{background:#2f9e57}
+  .ctag-dot.part{background:#e0a33a}
+</style>
 
 <div id="save-toast" class="save-toast">تم الحفظ ✓</div>
 
@@ -29,30 +45,17 @@
 </div>
 
 {% if circle_cards %}
-<div class="circles-grid">
+{# تاغات صغيرة للحلقات المتاحة للأستاذ — لا بطاقات كبيرة تعلو الأسماء #}
+<div class="circle-tags" role="navigation" aria-label="الحلقات">
+  <span class="circle-tags-lbl">الحلقات:</span>
   {% for card in circle_cards %}
-  <a href="?circle={{ card.circle.id }}#attendance" class="circle-card status-{{ card.card_status }}">
-    {% if card.card_status == 'complete' %}
-      <span class="card-status-dot dot-complete" title="اكتمل تسجيل الحضور اليوم"></span>
-    {% elif card.card_status == 'incomplete' %}
-      <span class="card-status-dot dot-incomplete" title="لم يكتمل تسجيل الحضور اليوم"></span>
-    {% endif %}
-    <div class="circle-icon">📖</div>
-    <h3>{{ card.circle.name }}</h3>
-    <div class="teacher">{% if card.circle.teacher %}الأستاذ <span class="student-link" role="link" onclick="event.preventDefault();event.stopPropagation();location.href='{% url 'teacher_profile' card.circle.teacher.id %}'">{{ card.circle.teacher.name }}</span>{% else %}لا يوجد أستاذ محدد{% endif %}</div>
-    <div class="row">
-      <span>{{ card.student_count }} طالب</span>
-      {% if card.today_rate is not None %}
-        <span class="badge {% if card.today_rate >= 85 %}good{% else %}mid{% endif %}">{{ card.today_rate }}% حضور</span>
-      {% else %}
-        <span class="badge none">لم يُسجَّل بعد</span>
-      {% endif %}
-    </div>
-    {% if card.card_status == 'incomplete' %}
-      <div class="progress-note incomplete">{{ card.progress_recorded }} من {{ card.progress_total }} تم تسجيلهم</div>
-    {% elif card.card_status == 'complete' %}
-      <div class="progress-note complete">اكتمل التسجيل ✓</div>
-    {% endif %}
+  <a href="?circle={{ card.circle.id }}#attendance"
+     class="ctag{% if circle and card.circle.id == circle.id %} on{% endif %}"
+     title="{% if card.circle.teacher %}الأستاذ {{ card.circle.teacher.name }} · {% endif %}{{ card.student_count }} طالب{% if card.today_rate is not None %} · {{ card.today_rate }}% حضور{% endif %}">
+    {% if card.card_status == 'complete' %}<span class="ctag-dot ok" title="اكتمل تسجيل الحضور اليوم"></span>
+    {% elif card.card_status == 'incomplete' %}<span class="ctag-dot part" title="{{ card.progress_recorded }} من {{ card.progress_total }} — لم يكتمل اليوم"></span>{% endif %}
+    {{ card.circle.name }}
+    <span class="ctag-n">{{ card.student_count }}</span>
   </a>
   {% endfor %}
 </div>

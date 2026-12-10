@@ -28,10 +28,11 @@ from .models import (
     AISettings,
 )
 from .forms import CircleForm, StudentForm, CourseForm, WhatsAppAbsentForm, ViewerAccountForm
-from .roles import VIEWER_GROUP, is_viewer, superuser_required
+from .roles import (TEACHER_GROUP, VIEWER_GROUP, is_viewer, superuser_required,
+                    teacher_of, scoped_circles, can_use_circle)
 from .telegram_utils import (send_telegram_message, send_telegram_document_bytes,
                              queue_telegram_line)
-from .whatsapp_utils import normalize_chat_id, send_whatsapp_text
+from .whatsapp_utils import normalize_chat_id, send_whatsapp_text, whatsapp_number_available
 
 
 @login_required
@@ -44,9 +45,11 @@ def home(request):
     from django.db.models import Count
     selected_date = _parse_date_param(request)
 
-    circles = cache_utils.circles()          # من الكاش: الحلقات + الأستاذ + عدد الطلاب
+    circles = scoped_circles(request.user, cache_utils.circles())   # حساب الأستاذ يرى حلقاته فقط
+    # الحلقة تُقرأ من الطالب الحالي لا من السجل (السجل بلا حلقة الآن)
     rec_by_circle = Counter(dict(
-        Attendance.objects.filter(date=selected_date).values('circle_id').annotate(c=Count('id')).values_list('circle_id', 'c')
+        Attendance.objects.filter(date=selected_date, student__circle__isnull=False)
+        .values('student__circle_id').annotate(c=Count('id')).values_list('student__circle_id', 'c')
     ))
     teacher_done = set(TeacherAttendance.objects.filter(date=selected_date).values_list('teacher_id', 'circle_id'))
 
@@ -94,7 +97,8 @@ def home(request):
     rec_qs = Recitation.objects.filter(date=selected_date)
     rec_stats = rec_qs.aggregate(n=Count('id'))
     rec_by_circle_today = Counter(dict(
-        rec_qs.values('circle_id').order_by().annotate(c=Count('id')).values_list('circle_id', 'c')))
+        rec_qs.filter(student__circle__isnull=False).values('student__circle_id').order_by()
+        .annotate(c=Count('id')).values_list('student__circle_id', 'c')))
     rec_rows = [{'circle': c, 'count': rec_by_circle_today.get(c['id'], 0)} for c in circles]
     recitation = {
         'count': rec_stats['n'] or 0,                     # عدد التسميعات المسجّلة اليوم
@@ -147,19 +151,20 @@ def help_page(request):
     return render(request, 'halaqat/help.html', {'active_nav': 'help'})
 
 
-def _circles_overview():
+def _circles_overview(user=None):
     """
     بيانات بطاقات الحلقات (تُستخدم في «الدورات القرآنية» بعد دمج تبويب «الحلقات»).
     البيانات الثابتة من الكاش + استعلامان مجمّعان فقط لحضور اليوم.
     """
     from collections import Counter
-    circles = cache_utils.circles()
+    # بطاقات الحلقات: حساب الأستاذ يرى حلقاته فقط (المدير يرى الكل)
+    circles = scoped_circles(user, cache_utils.circles()) if user is not None else cache_utils.circles()
     today = timezone.localdate()
 
     by_circle = {}
-    for row in (Attendance.objects.filter(date=today)
-                .values('circle_id', 'status').annotate(c=Count('id'))):
-        by_circle.setdefault(row['circle_id'], Counter())[row['status']] += row['c']
+    for row in (Attendance.objects.filter(date=today, student__circle__isnull=False)
+                .values('student__circle_id', 'status').annotate(c=Count('id'))):
+        by_circle.setdefault(row['student__circle_id'], Counter())[row['status']] += row['c']
     teacher_done = set(TeacherAttendance.objects.filter(date=today).values_list('teacher_id', 'circle_id'))
 
     circle_cards = []
@@ -258,6 +263,9 @@ def _attendance_history(model, scope, student_ids, before_date, weeks=HISTORY_WE
 @login_required
 def circle_detail(request, circle_id):
     circle = get_object_or_404(Circle, pk=circle_id)
+    if not can_use_circle(request.user, circle.id):
+        messages.error(request, 'هذه الحلقة ليست ضمن حلقاتك.')
+        return redirect('recitation_page')
     students = circle.students.filter(parked_at__isnull=True)
 
     # تحديد التاريخ المعروض (اليوم افتراضياً، أو من ?date=YYYY-MM-DD)
@@ -273,10 +281,10 @@ def circle_detail(request, circle_id):
     # جلب الحالات الحالية لهذا اليوم
     existing = {
         a.student_id: a.status
-        for a in Attendance.objects.filter(circle=circle, date=selected_date)
+        for a in Attendance.objects.filter(student__circle=circle, date=selected_date)
     }
 
-    history = _attendance_history(Attendance, {'circle': circle}, [s.id for s in students], selected_date)
+    history = _attendance_history(Attendance, {'student__circle': circle}, [s.id for s in students], selected_date)
     student_rows = []
     for student in students:
         student_rows.append({
@@ -360,10 +368,10 @@ def save_attendance(request, circle_id):
         student = get_object_or_404(Student, pk=entity_pk, circle=circle)
         Attendance.objects.update_or_create(
             student=student, date=selected_date,
-            defaults={'circle': circle, 'status': status},
+            defaults={'status': status},
         )
 
-    records = Attendance.objects.filter(circle=circle, date=selected_date)
+    records = Attendance.objects.filter(student__circle=circle, date=selected_date)
     counts = {
         'present': records.filter(status='present').count(),
         'late': records.filter(status='late').count(),
@@ -660,37 +668,58 @@ def delete_teacher(request, pk):
 
 
 def _send_whatsapp_absent_messages(selected_date, circle, message_template):
-    """إرسال رسائل الغياب بشكل متسلسل (يُنفَّذ داخل خيط) مع تأخير بعد كل نجاح."""
-    records = Attendance.objects.filter(date=selected_date, status='absent')
-    if circle:
-        records = records.filter(circle=circle)
-    records = list(records.select_related('student', 'circle').order_by('circle__name', 'student__name'))
+    """
+    إرسال رسائل الغياب بشكل متسلسل (يُنفَّذ داخل خيط) مع تأخير بعد كل نجاح.
 
-    sent_names = []
+    الأرقام: لكل طالب حتى ثلاثة أرقام (الأساسي ثم الاحتياطيان). نجرّب الأول، فإن تعذّر
+    الإرسال — أو ثبت أن الرقم ليس على واتساب — ننتقل تلقائياً إلى الرقم التالي.
+    """
+    records = Attendance.objects.filter(date=selected_date, status='absent',
+                                        student__circle__isnull=False)
+    if circle:
+        records = records.filter(student__circle=circle)
+    records = list(records.select_related('student', 'student__circle')
+                   .order_by('student__circle__name', 'student__name'))
+
+    sent = []            # (الاسم، الرقم الذي نجح)
     failed_names = []
     skipped_names = []
+    no_whatsapp = []     # أرقام صحيحة لكن غير مسجّلة على واتساب
+    checked_total = 0
 
     for index, record in enumerate(records):
         student = record.student
-        phone = (student.phone or '').strip()
-        if not phone or phone in ('-', '—'):          # «-» تضعه أداة «ملء الخانات الفارغة»: رقم ناقص لا فشل
-            skipped_names.append(student.name)
+        phones = student.phones()          # الأساسي ثم الاحتياطيان (بلا تكرار، وبلا «-»)
+        if not phones:
+            skipped_names.append(student.name)          # «-» = رقم ناقص لا فشل
             continue
 
-        chat_id = normalize_chat_id(phone)
-        if not chat_id:
-            failed_names.append(student.name)
-            continue
-
+        circle_name = student.circle.name if student.circle_id else ''
         text = message_template.format(
             student_name=student.name,
-            circle_name=record.circle.name,
+            circle_name=circle_name,
             date=selected_date.strftime('%Y-%m-%d'),
             week_absences=student.absence_count(7, selected_date),
             month_absences=student.absence_count(30, selected_date),
         )
-        if send_whatsapp_text(chat_id, text):
-            sent_names.append(student.name)
+
+        delivered_to = ''
+        for phone in phones:
+            chat_id = normalize_chat_id(phone)
+            if not chat_id:
+                continue
+            # فحص توفّر الرقم على واتساب (إن كانت الخدمة تدعمه) — نتجاوز غير المتوفّر فوراً
+            checked_total += 1
+            available = whatsapp_number_available(chat_id)
+            if available is False:
+                no_whatsapp.append(f'{student.name} ({phone})')
+                continue
+            if send_whatsapp_text(chat_id, text):
+                delivered_to = phone
+                break
+
+        if delivered_to:
+            sent.append(f'{student.name} ← {delivered_to}' if len(phones) > 1 else student.name)
             if index != len(records) - 1:
                 time.sleep(randint(1, 10))
         else:
@@ -701,10 +730,14 @@ def _send_whatsapp_absent_messages(selected_date, circle, message_template):
     ]
     if circle:
         summary_lines.append(f'الحلقة: {circle.name}')
-    summary_lines.append(f'✅ نجح: {", ".join(sent_names) if sent_names else "لا يوجد"}')
-    summary_lines.append(f'❌ فشل/غير مُرسل: {", ".join(failed_names) if failed_names else "لا يوجد"}')
+    summary_lines.append(f'✅ نجح: {", ".join(sent) if sent else "لا يوجد"}')
+    summary_lines.append(f'❌ فشل في كل الأرقام: {", ".join(failed_names) if failed_names else "لا يوجد"}')
+    if no_whatsapp:
+        summary_lines.append(f'📵 أرقام ليست على واتساب: {", ".join(no_whatsapp)}')
     if skipped_names:
         summary_lines.append(f'⏭ أرقام ناقصة/غير صالحة: {", ".join(skipped_names)}')
+    if checked_total:
+        summary_lines.append(f'🔎 أرقام جُرِّبت: {checked_total}')
 
     send_telegram_message('\n'.join(summary_lines))
 
@@ -940,18 +973,18 @@ def absentees_list(request):
 
     def build_groups(status):
         records = Attendance.objects.filter(
-            date=selected_date, status=status
-        ).select_related('student', 'circle').order_by('circle__name', 'student__name')
+            date=selected_date, status=status, student__circle__isnull=False,
+        ).select_related('student', 'student__circle').order_by('student__circle__name', 'student__name')
         if circle_id:
-            records = records.filter(circle_id=circle_id)
+            records = records.filter(student__circle_id=circle_id)
 
         groups = {}
         for record in records:
-            groups.setdefault(record.circle, []).append(record.student)
+            groups.setdefault(record.student.circle, []).append(record.student)
 
         grouped = []
         for circle, students in groups.items():
-            history = _attendance_history(Attendance, {'circle': circle}, [x.id for x in students], selected_date)
+            history = _attendance_history(Attendance, {'student__circle': circle}, [x.id for x in students], selected_date)
             rows = []
             for student in students:
                 rows.append({
@@ -1136,6 +1169,10 @@ def _attendance_color_grade(student, today=None, days=30):
 @login_required
 def student_profile(request, student_id):
     student = get_object_or_404(Student.objects.select_related('circle', 'circle__teacher'), pk=student_id)
+    # الأستاذ يرى طلاب حلقاته فقط (حساب المشاهد يرى كل شيء — عرض فقط)
+    if not is_viewer(request.user) and student.circle_id and not can_use_circle(request.user, student.circle_id):
+        messages.error(request, 'هذا الطالب ليس في حلقاتك.')
+        return redirect('recitation_page')
 
     circle_records = Attendance.objects.filter(student=student).order_by('-date')
     course_records = CourseAttendance.objects.filter(student=student).select_related('course').order_by('-date')
@@ -1151,12 +1188,15 @@ def student_profile(request, student_id):
     paginator = Paginator(circle_records, 30)
     page_obj = paginator.get_page(request.GET.get('page'))
 
-    # الحضور الشهري: أيام الدوام = الأيام التي سُجّل فيها حضور في حلقته (أو الحلقات التي مرّ بها)
-    recs = list(circle_records.values_list('circle_id', 'date', 'status'))
-    circle_ids = {c for c, _, _ in recs} | {student.circle_id}
-    session_days = Attendance.objects.filter(circle_id__in=circle_ids).values_list('date', flat=True).distinct()
+    # الحضور الشهري: سجلاته هو. وأيام الدوام = أيام حضور طلاب حلقته الحالية،
+    # زائد أيام سجّلها هو بنفسه (وإن كانت قبل انتقاله للحلقة) فلا يُظلم بتاريخه.
+    recs = list(circle_records.values_list('date', 'status'))
+    session_days = set()
+    if student.circle_id:
+        session_days |= student.circle.session_days()
+    session_days |= {d for d, _ in recs}
     monthly, monthly_total = _monthly_attendance(
-        [(None, d, st) for _, d, st in recs], {(None, d) for d in session_days},
+        [(None, d, st) for d, st in recs], {(None, d) for d in session_days},
         since=timezone.localtime(student.joined_at).date() if student.joined_at else None)
 
     context = {
@@ -1301,7 +1341,8 @@ def teacher_profile(request, teacher_id):
     expected = set()
     c_ids = {r.circle_id for r in circle_records} | set(teacher.circles.values_list('id', flat=True))
     k_ids = {r.course_id for r in course_records} | set(teacher.courses.values_list('id', flat=True))
-    for cid, d in Attendance.objects.filter(circle_id__in=c_ids).values_list('circle_id', 'date').distinct():
+    for cid, d in (Attendance.objects.filter(student__circle_id__in=c_ids)
+                   .values_list('student__circle_id', 'date').distinct()):
         expected.add((('c', cid), d))
     for kid, d in CourseAttendance.objects.filter(course_id__in=k_ids).values_list('course_id', 'date').distinct():
         expected.add((('k', kid), d))
@@ -1353,9 +1394,9 @@ def export_attendance_csv(request):
 
         existing = {
             a.student_id: a.get_status_display()
-            for a in Attendance.objects.filter(circle=circle, date=selected_date)
+            for a in Attendance.objects.filter(student__circle=circle, date=selected_date)
         }
-        for student in circle.students.filter(parked_at__isnull=True):      # الموضوعون في الحاوية مخفيون من الحضور
+        for student in circle.current_students():      # المفصولون والموقوفون في الحاوية مخفيون من الحضور
             status_display = existing.get(student.id, 'لم يُسجَّل')
             writer.writerow([
                 circle.name,
@@ -1486,13 +1527,14 @@ def send_all_data_telegram(request):
     # ── ورقة 3: الطلاب ────────────────────────────────────────
     ws_students = wb.create_sheet('الطلاب')
     _style_sheet(ws_students,
-                 ['م', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'ملاحظات', 'تاريخ الانضمام', 'سنة الميلاد', 'المعرّف', 'معرّف الحلقة'],
-                 [5, 30, 28, 18, 32, 15, 15, 9, 11])
+                 ['م', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'رقم احتياطي ١', 'رقم احتياطي ٢',
+                  'ملاحظات', 'تاريخ الانضمام', 'سنة الميلاد', 'المعرّف', 'معرّف الحلقة'],
+                 [5, 30, 28, 18, 16, 16, 32, 15, 15, 9, 11])
     for i, s in enumerate(
         Student.objects.select_related('circle').order_by('circle__display_order', 'circle__name', 'name'), 1
     ):
         ws_students.append([i, s.name, s.circle.name if s.circle else 'بلا حلقة',
-                            s.phone or '—', s.notes or '—',
+                            s.phone or '—', s.phone_alt1 or '—', s.phone_alt2 or '—', s.notes or '—',
                             timezone.localtime(s.joined_at).date().isoformat(),
                             s.birth_date.year if s.birth_date else '—',
                             s.id, s.circle_id])
@@ -1505,9 +1547,12 @@ def send_all_data_telegram(request):
     for ta in TeacherAttendance.objects.select_related('teacher', 'circle').order_by('-date', 'circle__name'):
         ws_att.append([ta.date.isoformat(), ta.circle.name, 'أستاذ',
                        ta.teacher.name, ta.get_status_display(), ta.teacher_id, ta.circle_id])
-    for a in Attendance.objects.select_related('student', 'circle').order_by('-date', 'circle__name', 'student__name'):
-        ws_att.append([a.date.isoformat(), a.circle.name, 'طالب',
-                       a.student.name, a.get_status_display(), a.student_id, a.circle_id])
+    for a in (Attendance.objects.select_related('student', 'student__circle')
+              .order_by('-date', 'student__circle__name', 'student__name')):
+        a_circle = a.student.circle if a.student_id else None
+        ws_att.append([a.date.isoformat(), a_circle.name if a_circle else 'بلا حلقة', 'طالب',
+                       a.student.name, a.get_status_display(), a.student_id,
+                       a_circle.id if a_circle else ''])
 
     # ── ورقة 5: الدورات ──────────────────────────────────────
     ws_courses = wb.create_sheet('الدورات')
@@ -1551,8 +1596,9 @@ def send_all_data_telegram(request):
                   'التقدير', 'ملاحظات', 'معرّف الطالب', 'معرّف الحلقة', 'رقم سورة البداية', 'رقم سورة النهاية',
                   'من صفحة', 'إلى صفحة', 'السورة (وضع السور)', 'طريقة التسميع'],
                  [14, 30, 28, 12, 14, 9, 14, 9, 12, 40, 11, 11, 12, 12, 10, 10, 14, 14])
-    for r in Recitation.objects.select_related('student', 'circle').order_by('-date', 'student__name', 'id'):
-        ws_rec.append([r.date.isoformat(), r.student.name, r.circle.name, r.get_kind_display(),
+    for r in Recitation.objects.select_related('student', 'student__circle').order_by('-date', 'student__name', 'id'):
+        ws_rec.append([r.date.isoformat(), r.student.name,
+                       r.student.circle.name if r.student.circle else 'بلا حلقة', r.get_kind_display(),
                        quran.SURAH_NAME.get(r.from_surah, ''), r.from_ayah,
                        quran.SURAH_NAME.get(r.to_surah, ''), r.to_ayah,
                        r.get_grade_display() if r.grade else '', r.notes or '',
@@ -2544,7 +2590,7 @@ def _stats_context(request, top_limit=None, paginate=False):
             end = start.replace(day=calendar.monthrange(y, m)[1])
         except (ValueError, TypeError):
             pass
-    first_record = cache_utils.stats_cached('first_record:v2', _first_record_date) or today
+    first_record = cache_utils.stats_cached('first_record:v3', _first_record_date) or today
     if not start:
         start = first_record                       # افتراضياً: من أول تاريخ مسجّل
     if not end:
@@ -2588,7 +2634,19 @@ def _stats_context(request, top_limit=None, paginate=False):
     age_min = None if age_min is None else min(max(age_min, 0), 150)      # قيم ضخمة كانت تُسقط الصفحة (سنة خارج المدى)
     age_max = None if age_max is None else min(max(age_max, 0), 150)
 
-    circles = list(Circle.objects.order_by('display_order', 'name'))
+    # حساب الأستاذ لا يرى إلا حلقاته؛ المدير يرى الكل. القائمة نفسها تُستخدم في
+    # القائمة المنسدلة وفي التحقق من صحة scope، فلا يمكن تجاوز النطاق بمعرّف يدوي.
+    _tf = teacher_of(getattr(request, 'user', None))
+    _all_circles = list(Circle.objects.order_by('display_order', 'name'))
+    if _tf is None:
+        circles = _all_circles
+    else:
+        _allowed = {c['id'] for c in scoped_circles(
+            request.user, [{'id': c.id, 'teacher': {'id': c.teacher_id}, 'substitute': None}
+                           for c in _all_circles])}
+        _allowed |= set(Circle.objects.filter(teacher=_tf).values_list('id', flat=True))
+        _allowed |= set(Circle.objects.filter(substitute_teacher=_tf).values_list('id', flat=True))
+        circles = [c for c in _all_circles if c.id in _allowed]
     circle = None
     if scope != 'all':
         try:
@@ -2618,22 +2676,22 @@ def _stats_context(request, top_limit=None, paginate=False):
                     'student__withdrawn_at__isnull': True,
                     'student__parked_at__isnull': True}
         att_qs = Attendance.objects.filter(**enrolled, **age_q)
-        # expected = (استعلام، حقل المجموعة) تُستخرج منه أيام الدوام الفعلية لكل حلقة/دورة
-        circle_days = (Attendance.objects.filter(circle=circle, **enrolled) if circle
+        # السجل بلا حلقة الآن: الحلقة تُقرأ من بطاقة الطالب الحالية دائماً.
+        # فأيام الدوام المتوقعة لحلقة = أيام سجّل فيها طلابها الحاليون حضوراً — أينما
+        # كانوا سابقاً — فلا تُفقد الأرقام القديمة عند النقل ولا تتلوّث حلقة بأيام أخرى.
+        circle_days = (Attendance.objects.filter(student__circle=circle, **enrolled) if circle
                        else Attendance.objects.filter(**enrolled))
-        # حلقة الطالب تُؤخذ من **موضعه الحالي** (student.circle) لا من حلقة السجل القديم،
-        # وإلا ظهر الطالب المنتقل تحت حلقته السابقة وضاعت أرقامه من حلقته الجديدة.
-        # اسم الحلقة المعروض = حلقة الطالب **الحالية**، بينما «أيام الدوام المتوقعة» تبقى
-        # مجموعة بحلقة السجل نفسه (هكذا سُجّل الدوام فعلاً)، وإلا فُقدت أيام الحلقة القديمة.
         student_sources = [dict(qs=att_qs, label='@student__circle__name', prefix='حلقة ',
                                 pid='student_id', pname='student__name', psub='student__circle__name',
-                                group='circle_id', expected=(circle_days, 'circle_id'),
+                                group='student__circle_id',
+                                expected=(circle_days, 'student__circle_id'),
                                 exclusive=True)]
+        # أيام الدوام المتوقعة للأستاذ = أيام حضور طلاب حلقته الحالية (هي مقياس دوام الحلقة).
         staff_sources = [dict(qs=TeacherAttendance.objects.all(), label='@circle__name', prefix='حلقة ',
                               pid='teacher_id', pname='teacher__name',
-                              group='circle_id', expected=(circle_days, 'circle_id'))]
+                              group='circle_id',
+                              expected=(circle_days, 'student__circle_id'))]
         if circle:
-            # نطاق الحلقة يتبع **حلقة الطالب الحالية** لا حلقة السجل القديم
             student_sources[0]['qs'] = att_qs.filter(student__circle=circle)
             staff_sources[0]['qs'] = TeacherAttendance.objects.filter(circle=circle)
         else:
@@ -2674,7 +2732,8 @@ def _stats_context(request, top_limit=None, paginate=False):
 
     bundle = cache_utils.stats_cached(
         # v2: الإحصاءات تُحسب للمسنَدين لحلقات فقط وبحلقة الطالب الحالية — مفتاح جديد
-        f'bundle:v2:{start}:{end}:{scope}:{who}:{age_min}:{age_max}:{today}', _build_bundle)
+        # v3: سجل الحضور بلا حلقة — الأرقام تُحسب بالحلقة الحالية للطالب
+        f'bundle:v3:{start}:{end}:{scope}:{who}:{age_min}:{age_max}:{today}', _build_bundle)
 
     try:
         page = int(g.get('page') or 1)
@@ -3625,7 +3684,8 @@ def recitation_page(request):
     """
     from collections import defaultdict
     from django.db.models import Max
-    circles = cache_utils.circles()
+    # بطاقات الحلقات: حساب الأستاذ يرى حلقاته فقط (المدير يرى الكل)
+    circles = scoped_circles(request.user, cache_utils.circles())
     today = timezone.localdate()
     selected_date = _parse_iso(request.GET.get('date')) or today
     if selected_date > today:
@@ -3659,7 +3719,7 @@ def recitation_page(request):
             student_id__in=ids, date=selected_date).values_list('student_id', 'status'))
 
     # مربعات الحضور لآخر 4 أسابيع (أسبوع لكل صندوق) بجانب كل طالب
-    hist_by = (_attendance_history(Attendance, {'circle_id': circle['id']}, ids, today)
+    hist_by = (_attendance_history(Attendance, {'student__circle_id': circle['id']}, ids, today)
                if (ids and circle) else {})
 
     rows = []
@@ -3708,7 +3768,7 @@ def recitation_page(request):
                 .order_by('circle__name', 'name')
                 .values_list('id', 'name', 'circle__name')]
 
-    overview = _circles_overview()      # بطاقات الحلقات + الإحصائيات (كانت في تبويب «الحلقات»)
+    overview = _circles_overview(request.user)   # بطاقات الحلقات + الإحصائيات (حلقات الأستاذ فقط)
     return render(request, 'halaqat/recitation.html', {
         'active_nav': 'recitation',
         **overview,
@@ -3762,7 +3822,7 @@ def recitation_add(request, student_id):
     partner = data.get('partner')
     data['partner_role'] = 'reciter' if partner else ''
     with transaction.atomic():
-        rec = Recitation.objects.create(student=student, circle=student.circle, **data)
+        rec = Recitation.objects.create(student=student, **data)
         # السرد يُسجَّل **للطالبين**: للطالب سجلٌ بصفته سارداً، وللطالب الآخر سجلٌ بصفته
         # مُسرداً له — فيظهر في تاريخ كلٍّ منهما أنه سرد مع الآخر.
         # (لا يُنشأ للزميل سجل إذا كانت هذه مراجعةً/تكراراً لعملية سابقة بنفس uid.)
@@ -4024,7 +4084,7 @@ def withdrawn_students_page(request):
         'all_withdrawn': Student.objects.withdrawn().count(),
         'total_waiting': Student.objects.waiting().count(),
         'withdrawn_url': reverse('withdrawn_students'),
-        'active_nav': 'admin',
+        'active_nav': 'withdrawn',
     })
 
 
@@ -4280,3 +4340,332 @@ def circles_reorder(request):
     return JsonResponse({'ok': True, 'order': ordered,
                          'names': list(Circle.objects.filter(pk__in=ordered)
                                        .order_by('display_order').values_list('name', flat=True))})
+
+
+# ══════════════════════════════════════════════════════════════
+#  ربط حسابات الأساتذة: لكل أستاذ حساب يرى حلقاته فقط
+# ══════════════════════════════════════════════════════════════
+
+@superuser_required
+def teacher_accounts_page(request):
+    """
+    «ربط حسابات الأساتذة»: إنشاء/ربط/فكّ حساب دخول لكل أستاذ.
+
+    الغرض: عند دخول الأستاذ بحسابه يرى **حلقاته هو فقط** — في الرئيسية والدورات
+    القرآنية والإحصاءات وصفحات الحلقات. المدير العام يبقى يرى كل الحلقات والحسابات.
+    """
+    from django.contrib.auth.models import User
+    from .models import TeacherAccount
+
+    if request.method == 'POST':
+        action = request.POST.get('action') or ''
+        if action == 'create':
+            teacher = Teacher.objects.filter(pk=_pk_or_none(request.POST.get('teacher_id'))).first()
+            username = (request.POST.get('username') or '').strip()
+            password = request.POST.get('password') or ''
+            if not teacher:
+                messages.error(request, 'اختر الأستاذ أولاً.')
+            elif not username or not password:
+                messages.error(request, 'اسم المستخدم وكلمة المرور مطلوبان.')
+            elif User.objects.filter(username=username).exists():
+                messages.error(request, f'اسم المستخدم «{username}» مستخدم بالفعل.')
+            elif TeacherAccount.objects.filter(teacher=teacher).exists():
+                messages.error(request, f'للأستاذ «{teacher.name}» حساب مربوط بالفعل — افكّ الربط أولاً.')
+            else:
+                from django.contrib.auth.models import Group
+                user = User.objects.create_user(username=username, password=password)
+                user.groups.add(*Group.objects.filter(name=TEACHER_GROUP))
+                TeacherAccount.objects.create(user=user, teacher=teacher)
+                messages.success(request, f'أُنشئ حساب «{username}» للأستاذ «{teacher.name}» — يرى حلقاته فقط.')
+                _log_admin_action(request, f'👤 حساب أستاذ جديد: {username} ← {teacher.name}')
+        elif action == 'link':
+            user = User.objects.filter(pk=_pk_or_none(request.POST.get('user_id'))).first()
+            teacher = Teacher.objects.filter(pk=_pk_or_none(request.POST.get('teacher_id'))).first()
+            if not (user and teacher):
+                messages.error(request, 'اختر الحساب والأستاذ.')
+            elif user.is_superuser:
+                messages.error(request, 'حساب المدير العام يرى كل الحلقات ولا يُربط بأستاذ.')
+            elif TeacherAccount.objects.filter(user=user).exists():
+                messages.error(request, 'هذا الحساب مربوط بأستاذ بالفعل — افكّ الربط أولاً.')
+            elif TeacherAccount.objects.filter(teacher=teacher).exists():
+                messages.error(request, f'للأستاذ «{teacher.name}» حساب مربوط بالفعل.')
+            else:
+                TeacherAccount.objects.create(user=user, teacher=teacher)
+                messages.success(request, f'تم ربط «{user.get_username()}» بالأستاذ «{teacher.name}».')
+                _log_admin_action(request, f'🔗 ربط حساب: {user.get_username()} ← {teacher.name}')
+        elif action == 'unlink':
+            acc = TeacherAccount.objects.filter(pk=_pk_or_none(request.POST.get('account_id'))).first()
+            if acc:
+                who, name = acc.user.get_username(), acc.teacher.name
+                acc.delete()
+                messages.success(request, f'فُكّ ربط «{who}» عن «{name}» (الحساب باقٍ).')
+                _log_admin_action(request, f'✂️ فكّ ربط حساب: {who} ← {name}')
+        elif action == 'reset_password':
+            acc = TeacherAccount.objects.filter(pk=_pk_or_none(request.POST.get('account_id'))).first()
+            password = request.POST.get('password') or ''
+            if acc and password:
+                acc.user.set_password(password)
+                acc.user.save(update_fields=['password'])
+                messages.success(request, f'غُيّرت كلمة مرور «{acc.user.get_username()}».')
+                _log_admin_action(request, f'🔑 تغيير كلمة مرور: {acc.user.get_username()}')
+            else:
+                messages.error(request, 'كلمة المرور مطلوبة.')
+        elif action == 'toggle_active':
+            acc = TeacherAccount.objects.filter(pk=_pk_or_none(request.POST.get('account_id'))).first()
+            if acc:
+                acc.user.is_active = not acc.user.is_active
+                acc.user.save(update_fields=['is_active'])
+                messages.success(request, 'تم ' + ('تفعيل' if acc.user.is_active else 'تعطيل')
+                                 + f' حساب «{acc.user.get_username()}».')
+        return redirect('teacher_accounts')
+
+    accounts = list(TeacherAccount.objects.select_related('user', 'teacher').order_by('teacher__name'))
+    linked_teacher_ids = {a.teacher_id for a in accounts}
+    linked_user_ids = {a.user_id for a in accounts}
+    rows = []
+    for a in accounts:
+        rows.append({
+            'account': a, 'user': a.user, 'teacher': a.teacher,
+            'circles': list(a.teacher.circles.order_by('display_order', 'name')),
+            'sub_circles': list(a.teacher.substitute_circles.order_by('display_order', 'name')),
+        })
+
+    from django.contrib.auth.models import User
+    free_users = (User.objects.filter(is_superuser=False).exclude(pk__in=linked_user_ids)
+                  .order_by('username'))
+    teachers_without = Teacher.objects.exclude(pk__in=linked_teacher_ids).order_by('name')
+
+    return render(request, 'halaqat/teacher_accounts.html', {
+        'active_nav': 'admin',
+        'rows': rows,
+        'teachers_without': teachers_without,
+        'free_users': free_users,
+        'total_accounts': len(rows),
+        'total_teachers': Teacher.objects.count(),
+        'total_circles': Circle.objects.count(),
+    })
+
+
+# ══════════════════════════════════════════════════════════════
+#  أرقام الطلاب: تصدير جهات الاتصال واستيراد/تصدير Excel
+# ══════════════════════════════════════════════════════════════
+
+def _phone_targets(request):
+    """
+    الطلاب المستهدفون (المسنَدون لحلقة، أو حلقة محددة عبر ?circle=).
+    تُستخدم في التصدير كله، فلا يخرج رقم طالب مفصول أو في قائمة الانتظار.
+    """
+    circle_id = _pk_or_none(request.GET.get('circle'))
+    qs = Student.objects.in_circles().select_related('circle')
+    circle = None
+    if circle_id:
+        circle = Circle.objects.filter(pk=circle_id).first()
+        if circle:
+            qs = qs.filter(circle=circle)
+    return qs.order_by('circle__display_order', 'circle__name', 'name'), circle
+
+
+@login_required
+def phones_page(request):
+    """صفحة «أرقام الطلاب»: تصدير جهات اتصال (vCard/CSV) واستيراد/تصدير Excel لتعديل الأرقام جملةً."""
+    circles = scoped_circles(request.user, cache_utils.circles())
+    students = (Student.objects.in_circles().select_related('circle')
+                .filter(circle_id__in=[c['id'] for c in circles] or [-1])
+                .order_by('circle__display_order', 'circle__name', 'name'))
+    rows = [{
+        'student': s,
+        'phones': s.phones(),
+        'count': len(s.phones()),
+    } for s in students]
+
+    import_count = 0
+    import_report = []
+    if request.method == 'POST' and 'import_phones' in request.POST:
+        upload = request.FILES.get('file')
+        if not upload:
+            messages.error(request, 'اختر ملف Excel أولاً.')
+        else:
+            try:
+                import_report, import_count = _import_phones_xlsx(upload)
+                messages.success(request, f'تم تحديث أرقام {import_count} طالباً.')
+                _log_admin_action(request, f'📥 استيراد أرقام الطلاب: {import_count} طالب')
+            except Exception as exc:                     # noqa: BLE001 — رسالة واضحة للمستخدم
+                messages.error(request, f'تعذّر قراءة الملف: {exc}')
+        cache_utils.invalidate_reference()
+        cache_utils.invalidate_stats()
+
+    return render(request, 'halaqat/phones.html', {
+        'active_nav': 'phones',
+        'rows': rows,
+        'circles': circles,
+        'selected_circle': _pk_or_none(request.GET.get('circle')),
+        'total_students': len(rows),
+        'no_phone': sum(1 for r in rows if not r['count']),
+        'with_alt': sum(1 for r in rows if r['count'] > 1),
+        'import_count': import_count,
+        'import_report': import_report,
+    })
+
+
+def _import_phones_xlsx(upload):
+    """
+    استيراد أرقام الطلاب من ملف Excel.
+
+    الأعمدة المقروءة (بالترتيب): المعرّف | اسم الطالب | الحلقة | الرقم الأساسي |
+    رقم احتياطي ١ | رقم احتياطي ٢ | ملاحظات.
+    المطابقة: بالمعرّف إن وُجد، وإلا (بالاسم + الحلقة)، وإلا بالاسم وحده إن كان فريداً.
+    يُحدَّث الرقم فقط إن كانت الخليّة **غير فارغة** — فالمسح المتعمّد يُكتب «-».
+    """
+    from openpyxl import load_workbook
+    wb = load_workbook(upload, read_only=True, data_only=True)
+    ws = wb[wb.sheetnames[0]]
+
+    def cell(row, i):
+        v = row[i] if i < len(row) else None
+        return '' if v is None else str(v).strip()
+
+    def clean_phone(v):
+        v = (v or '').strip()
+        return '' if v in ('—', '–', '') else v[:20]
+
+    by_id = {s.id: s for s in Student.objects.all()}
+    by_name = {}
+    for s in Student.objects.all():
+        by_name.setdefault(s.name, []).append(s)
+
+    updated, skipped, not_found = 0, 0, []
+    report = []
+    rows = list(ws.iter_rows(values_only=True))
+    for n, row in enumerate(rows[1:], start=2):
+        if not any(cell(row, i) for i in range(min(6, len(row)))):
+            continue
+        sid_raw, name, circle_name = cell(row, 0), cell(row, 1), cell(row, 2)
+        phones = [clean_phone(cell(row, i)) for i in (3, 4, 5)]
+
+        student = None
+        if sid_raw:
+            try:
+                student = by_id.get(int(float(sid_raw)))
+            except ValueError:
+                student = None
+        if student is None and name:
+            cands = by_name.get(name, [])
+            if circle_name:
+                cands = [s for s in cands if (s.circle.name if s.circle_id else '') == circle_name]
+            if len(cands) == 1:
+                student = cands[0]
+            elif len(cands) > 1 and not circle_name:
+                not_found.append(f'سطر {n}: «{name}» مكرر — حدّد الحلقة')
+                continue
+        if student is None:
+            not_found.append(f'سطر {n}: «{name or sid_raw}»')
+            continue
+
+        fields = []
+        for field, value in zip(('phone', 'phone_alt1', 'phone_alt2'), phones):
+            if value and value != getattr(student, field):
+                setattr(student, field, value)
+                fields.append(field)
+        if fields:
+            student.save(update_fields=fields + ['updated_at'])
+            updated += 1
+            report.append(f'{student.name}: {", ".join(fields)}')
+        else:
+            skipped += 1
+
+    wb.close()
+    return {'updated': updated, 'skipped': skipped, 'not_found': not_found, 'lines': report[:50]}, updated
+
+
+@login_required
+def phones_export(request, fmt):
+    """
+    تصدير أرقام الطلاب:
+      • vcf   — ملف جهات اتصال (يُستورد في الهاتف): اسم الطالب + كل أرقامه.
+      • xlsx  — جدول لتعديل الأرقام ثم إعادة استيراده.
+    النطاق: كل المسنَدين لحلقات حساب المستخدم، أو حلقة محددة عبر ?circle=.
+    """
+    students, circle = _phone_targets(request)
+    students = list(students)
+    allowed = {c['id'] for c in scoped_circles(request.user, cache_utils.circles())}
+    students = [s for s in students if s.circle_id in allowed]
+    tag = (circle.name if circle else 'كل_الحلقات').replace(' ', '_')
+
+    if fmt == 'vcf':
+        lines = []
+        for s in students:
+            phones = s.phones()
+            if not phones:
+                continue
+            lines.append('BEGIN:VCARD')
+            lines.append('VERSION:3.0')
+            lines.append(f'N:{s.name};;;;')
+            lines.append(f'FN:{s.name}' + (f' - {s.circle.name}' if s.circle_id else ''))
+            for i, p in enumerate(phones):
+                lines.append(f'TEL;TYPE=CELL{"".join(str(i + 1))}:{p}')
+            if s.circle_id:
+                lines.append(f'ORG:{s.circle.name}')
+            lines.append('END:VCARD')
+        body = '\r\n'.join(lines) + '\r\n'
+        resp = HttpResponse(body, content_type='text/vcard; charset=utf-8')
+        resp['Content-Disposition'] = f'attachment; filename="contacts_{tag}.vcf"'
+        return resp
+
+    if fmt == 'xlsx':
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Font, PatternFill
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'أرقام الطلاب'
+        ws.sheet_view.rightToLeft = True
+        headers = ['المعرّف', 'اسم الطالب', 'الحلقة', 'الرقم الأساسي', 'رقم احتياطي ١',
+                   'رقم احتياطي ٢', 'ملاحظات']
+        ws.append(headers)
+        fill = PatternFill('solid', fgColor='EDE3D2')
+        for c in ws[1]:
+            c.font = Font(bold=True)
+            c.fill = fill
+            c.alignment = Alignment(horizontal='center')
+        for s in students:
+            ws.append([s.id, s.name, s.circle.name if s.circle_id else 'بلا حلقة',
+                       s.phone, s.phone_alt1, s.phone_alt2, s.notes])
+        for col, width in zip('ABCDEFG', (10, 30, 24, 20, 18, 18, 26)):
+            ws.column_dimensions[col].width = width
+        ws.freeze_panes = 'A2'
+        buf = io.BytesIO()
+        wb.save(buf)
+        resp = HttpResponse(
+            buf.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        resp['Content-Disposition'] = f'attachment; filename="phones_{tag}.xlsx"'
+        return resp
+
+    messages.error(request, 'صيغة غير مدعومة.')
+    return redirect('phones_page')
+
+
+@login_required
+def phones_template(request):
+    """نموذج Excel فارغ (بالترويسات فقط) لتعبئة الأرقام واستيرادها."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'أرقام الطلاب'
+    ws.sheet_view.rightToLeft = True
+    ws.append(['المعرّف', 'اسم الطالب', 'الحلقة', 'الرقم الأساسي', 'رقم احتياطي ١',
+               'رقم احتياطي ٢', 'ملاحظات'])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+        c.fill = PatternFill('solid', fgColor='EDE3D2')
+        c.alignment = Alignment(horizontal='center')
+    ws.append(['(لا تعدّل هذا العمود)', 'اسم الطالب', 'اسم الحلقة', '0944…', 'اختياري', 'اختياري', ''])
+    for col, width in zip('ABCDEFG', (22, 30, 24, 20, 18, 18, 26)):
+        ws.column_dimensions[col].width = width
+    buf = io.BytesIO()
+    wb.save(buf)
+    resp = HttpResponse(
+        buf.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    resp['Content-Disposition'] = 'attachment; filename="phones_template.xlsx"'
+    return resp

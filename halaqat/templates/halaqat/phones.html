@@ -1,0 +1,118 @@
+{% extends "halaqat/base.html" %}
+{% load static %}
+{% block title %}أرقام الطلاب — مسجد طه{% endblock %}
+{% block content %}
+<style>
+  .ph-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 16px}
+  .ph-bar select{padding:8px 12px;border:1px solid #ddd0bd;border-radius:9px;font-family:inherit;min-width:180px}
+  .ph-chip{background:#f5efe4;border:1px solid #e3d6c0;border-radius:999px;padding:5px 12px;font-size:12.5px;color:#6b5844}
+  .ph-chip.warn{background:#fdf3e3;border-color:#e8d3ab;color:#a05a12}
+  .ph-chip.ok{background:#eaf6ee;border-color:#bfe3cb;color:#22633a}
+  .ph-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:11px}
+  .ph-card{background:#fff;border:1px solid #e6dccb;border-radius:12px;padding:11px 13px}
+  .ph-name{font-weight:700;font-size:14.5px;color:#2f2418}
+  .ph-circle{font-size:11.5px;color:#8a7862;margin-bottom:6px}
+  .ph-num{font-size:13px;color:#4a3a28;direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
+  .ph-num.missing{color:#b45309;direction:rtl;font-size:12px}
+  .ph-num b{color:#8a7862;font-weight:600;font-size:11px;display:inline-block;min-width:56px;direction:rtl}
+  .ph-empty{text-align:center;padding:40px;color:#9c8b74}
+  .ph-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+  .ph-btn{border:none;border-radius:9px;padding:9px 15px;background:#2f7a4a;color:#fff;font-family:inherit;
+    font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
+  .ph-btn.ghost{background:#fff;color:#7a5a2a;border:1px solid #ddd0bd}
+</style>
+
+<a href="{% url 'admin_panel' %}#students" class="back-link">→ رجوع للوحة التحكم</a>
+
+<div class="page-header">
+  <h2>📇 أرقام الطلاب</h2>
+  <div class="desc">
+    صَدِّر أرقام الحلقة أو كل المسجد كـ<b>ملف جهات اتصال</b> يُضاف إلى هاتفك، أو نزّل
+    <b>ملف Excel</b> لتعديل الأرقام كلها دفعةً واحدة ثم استوردْه — يحدّث الأرقام الثلاثة لكل طالب.
+  </div>
+</div>
+
+{% if messages %}
+<div class="messages">{% for m in messages %}<div class="message {{ m.tags }}">{{ m }}</div>{% endfor %}</div>
+{% endif %}
+
+<form class="ph-bar" method="get">
+  <select name="circle" onchange="this.form.submit()">
+    <option value="">— كل الحلقات —</option>
+    {% for c in circles %}<option value="{{ c.id }}" {% if selected_circle == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+  </select>
+  <span class="ph-chip">الطلاب: {{ total_students }}</span>
+  <span class="ph-chip ok">لديهم أكثر من رقم: {{ with_alt }}</span>
+  <span class="ph-chip warn">بلا رقم: {{ no_phone }}</span>
+</form>
+
+<div class="panel">
+  <h3>⬇️ تصدير</h3>
+  <div class="panel-body">
+    <div class="ph-actions">
+      <a class="ph-btn" href="{% url 'phones_export' 'vcf' %}{% if selected_circle %}?circle={{ selected_circle }}{% endif %}">📱 جهات اتصال (vCard)</a>
+      <a class="ph-btn ghost" href="{% url 'phones_export' 'xlsx' %}{% if selected_circle %}?circle={{ selected_circle }}{% endif %}">📊 جدول Excel للأرقام</a>
+      <a class="ph-btn ghost" href="{% url 'phones_template' %}">📄 نموذج Excel فارغ</a>
+    </div>
+    <p style="font-size:12.5px;color:#8a7862;line-height:1.9;margin:0">
+      ملف جهات الاتصال يحتوي كل طالب له رقم (الأساسي والاحتياطيان)، ومعه اسم الحلقة — يُفتح مباشرة
+      في تطبيق الاتصال على الهاتف.<br>
+      جدول Excel هو نفسه القابل للاستيراد: عدّل الأرقام فيه ثم ارفعْه من الأسفل.
+    </p>
+  </div>
+</div>
+
+<div class="panel" style="margin-top:16px">
+  <h3>⬆️ استيراد أرقام من Excel</h3>
+  <div class="panel-body">
+    <form method="post" enctype="multipart/form-data" autocomplete="off">
+      {% csrf_token %}
+      <div class="field">
+        <label>ملف Excel (.xlsx)</label>
+        <input type="file" name="file" accept=".xlsx,.xlsm" required>
+        <p class="field-hint">
+          الأعمدة: المعرّف · اسم الطالب · الحلقة · الرقم الأساسي · احتياطي ١ · احتياطي ٢ · ملاحظات.
+          المطابقة بالمعرّف أولاً، وإلا بالاسم + الحلقة. <b>الخانة الفارغة لا تُمسح</b>؛
+          لمسح رقم اكتب «-».
+        </p>
+      </div>
+      <button type="submit" name="import_phones" class="btn-primary">⬆️ استيراد وتحديث الأرقام</button>
+    </form>
+
+    {% if import_report %}
+    <div style="margin-top:14px;padding:11px 13px;background:#f7f4ec;border:1px solid #e6dccb;border-radius:10px">
+      <b style="font-size:13px">نتيجة الاستيراد:</b>
+      <span class="ph-chip ok">حُدِّث: {{ import_report.updated }}</span>
+      <span class="ph-chip">بلا تغيير: {{ import_report.skipped }}</span>
+      {% if import_report.not_found %}
+      <div style="margin-top:8px;font-size:12.5px;color:#a8322a">
+        لم يُعثر على: {% for n in import_report.not_found %}{{ n }}{% if not forloop.last %}، {% endif %}{% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel" style="margin-top:16px">
+  <h3>📇 الأرقام الحالية</h3>
+  <div class="panel-body">
+    {% if rows %}
+    <div class="ph-grid">
+      {% for r in rows %}
+      <article class="ph-card">
+        <div class="ph-name">{{ r.student.name }}</div>
+        <div class="ph-circle">{{ r.student.circle.name }}</div>
+        {% if r.student.phone %}<div class="ph-num"><b>الأساسي</b> {{ r.student.phone }}</div>{% endif %}
+        {% if r.student.phone_alt1 %}<div class="ph-num"><b>احتياطي ١</b> {{ r.student.phone_alt1 }}</div>{% endif %}
+        {% if r.student.phone_alt2 %}<div class="ph-num"><b>احتياطي ٢</b> {{ r.student.phone_alt2 }}</div>{% endif %}
+        {% if not r.count %}<div class="ph-num missing">لا يوجد رقم — أضِفه من ملف Excel</div>{% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="ph-empty">لا يوجد طلاب مسنَدون إلى حلقات بعد.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

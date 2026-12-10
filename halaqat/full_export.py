@@ -61,9 +61,10 @@ def build_full_export_workbook():
     students = Student.objects.select_related('circle').order_by('circle__name', 'name')
     _write_sheet(
         wb, 'الطلاب',
-        ['المعرّف', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'ملاحظات', 'تاريخ الانضمام'],
+        ['المعرّف', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'رقم احتياطي ١', 'رقم احتياطي ٢',
+         'ملاحظات', 'تاريخ الانضمام'],
         [
-            [s.id, s.name, s.circle.name if s.circle else '', s.phone, s.notes,
+            [s.id, s.name, s.circle.name if s.circle else '', s.phone, s.phone_alt1, s.phone_alt2, s.notes,
              s.joined_at.strftime('%Y-%m-%d %H:%M') if s.joined_at else '']
             for s in students
         ],
@@ -95,12 +96,13 @@ def build_full_export_workbook():
     )
 
     # ---- حضور الطلاب في الحلقات ----
-    att = Attendance.objects.select_related('student', 'circle').order_by('-date', 'circle__name', 'student__name')
+    att = Attendance.objects.select_related('student', 'student__circle').order_by('-date', 'student__circle__name', 'student__name')
     _write_sheet(
         wb, 'حضور الحلقات',
         ['التاريخ', 'الحلقة', 'اسم الطالب', 'الحالة', 'وقت التسجيل'],
         [
-            [a.date.isoformat(), a.circle.name if a.circle else '', a.student.name if a.student else '',
+            [a.date.isoformat(),
+             (a.student.circle.name if a.student_id and a.student.circle else ''), a.student.name if a.student else '',
              a.get_status_display(), a.recorded_at.strftime('%Y-%m-%d %H:%M') if a.recorded_at else '']
             for a in att
         ],

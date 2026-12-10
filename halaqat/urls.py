@@ -89,6 +89,14 @@ urlpatterns = [
     path('admin-panel/waiting/add/', views.waiting_student_add, name='waiting_student_add'),
     path('admin-panel/waiting/move/', views.waiting_student_move, name='waiting_student_move'),
 
+    # ── أرقام الطلاب: جهات اتصال + استيراد/تصدير Excel ──
+    path('admin-panel/phones/', views.phones_page, name='phones_page'),
+    path('admin-panel/phones/export/<str:fmt>/', views.phones_export, name='phones_export'),
+    path('admin-panel/phones/template/', views.phones_template, name='phones_template'),
+
+    # ── ربط حسابات الأساتذة: كل أستاذ يرى حلقاته فقط ──
+    path('admin-panel/teacher-accounts/', views.teacher_accounts_page, name='teacher_accounts'),
+
     # ── ربط كل أستاذ بحلقته (ويسمح بربط مؤقت ليوم واحد) ──
     path('admin-panel/teacher-links/', views.teacher_links_page, name='teacher_links'),
     path('admin-panel/teacher-links/set/', views.teacher_link_set, name='teacher_link_set'),

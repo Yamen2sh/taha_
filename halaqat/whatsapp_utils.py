@@ -55,3 +55,29 @@ def send_whatsapp_text(chat_id, text):
     except requests.RequestException as exc:
         logger.warning('WhatsApp send request error: %s', exc)
         return False
+
+
+def whatsapp_number_available(chat_id):
+    """
+    هل الرقم مسجَّل على واتساب؟
+
+    يعيد True/False عند نجاح الفحص، و None إن تعذّر الفحص (خدمة غير مهيّأة، أو أن WAHA
+    لا يوفّر نقطة الفحص). القيمة None تعني «جرّب الإرسال» — لا نُسقط رقماً بسبب فشل الفحص.
+    """
+    if not _is_configured() or not chat_id:
+        return None
+    url = f"{settings.WAHA_RENDER_URL}/api/contacts/checkExists"
+    headers = {"X-Api-Key": settings.WAHA_API_KEY, "Content-Type": "application/json"}
+    try:
+        response = requests.get(url, headers=headers, params={"session": "taha", "phone": chat_id},
+                                timeout=REQUEST_TIMEOUT)
+        if not response.ok:
+            return None
+        data = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning('WhatsApp check number error: %s', exc)
+        return None
+    for key in ('exists', 'numberExists', 'isWhatsapp', 'isWhatsApp'):
+        if key in data and isinstance(data[key], bool):
+            return data[key]
+    return None

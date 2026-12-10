@@ -66,6 +66,16 @@
         {{ student_form.phone }}
       </div>
       <div class="field">
+        <label for="{{ student_form.phone_alt1.id_for_label }}">{{ student_form.phone_alt1.label }} (اختياري)</label>
+        {{ student_form.phone_alt1 }}
+        <p class="field-hint">عند إرسال واتساب: يُجرَّب الرقم الأساسي أولاً، فإن تعذّر الإرسال
+          (أو تبيّن أنه ليس على واتساب) يُنتقل تلقائياً إلى الاحتياطي.</p>
+      </div>
+      <div class="field">
+        <label for="{{ student_form.phone_alt2.id_for_label }}">{{ student_form.phone_alt2.label }} (اختياري)</label>
+        {{ student_form.phone_alt2 }}
+      </div>
+      <div class="field">
         <label for="{{ student_form.notes.id_for_label }}">ملاحظات (اختياري)</label>
         {{ student_form.notes }}
       </div>
@@ -182,6 +192,51 @@
   </div>
 </div>
 </section>
+<section class="subpane" data-tab="withdrawn" data-title="⏳ المفصولون والانتظار">
+<div class="panel">
+    <h3>⏳ المفصولون وقائمة الانتظار</h3>
+    <div class="panel-body">
+      <p style="font-size:13px;color:#7a6a55;line-height:1.9;margin:0 0 12px">
+        بند مستقل يجمع حالتَي الطالب خارج الحلقات:
+      </p>
+      <ul style="font-size:13px;color:#5d4a35;line-height:2;margin:0 0 16px;padding-inline-start:20px">
+        <li><b>قائمة الانتظار</b>: مسجَّل بكل بياناته وبلا حلقة — <b>لا سجلات حضور ولا غياب</b>،
+            ويُسند إلى حلقة من هنا أو من لوحة الفرز.</li>
+        <li><b>المفصولون</b>: سجلهم محفوظ كاملاً (حضورهم وتسميعهم)، ويُعادون إلى حلقة عند عودتهم.</li>
+      </ul>
+      <a href="{% url 'withdrawn_students' %}" class="btn-primary" style="text-decoration:none;display:block;text-align:center">⏳ فتح صفحة المفصولين والانتظار</a>
+    </div>
+</div>
+</section>
+
+<section class="subpane" data-tab="phones" data-title="📇 أرقام الطلاب">
+<div class="panel">
+    <h3>📇 أرقام الطلاب (تصدير واستيراد)</h3>
+    <div class="panel-body">
+      <p style="font-size:13px;color:#7a6a55;line-height:1.9;margin:0 0 14px">
+        صدّر أرقام حلقة واحدة أو كل المسجد كـ<b>ملف جهات اتصال</b> يُضاف إلى هاتفك،
+        أو نزّل <b>ملف Excel</b> لتعديل كل الأرقام ثم ارفعه مرة واحدة لتحديثها.
+        كل طالب له ثلاثة أرقام: الأساسي ثم احتياطي ١ ثم احتياطي ٢ — وواتساب يجرّبها بالترتيب.
+      </p>
+      <a href="{% url 'phones_page' %}" class="btn-primary" style="text-decoration:none;display:block;text-align:center">📇 فتح صفحة الأرقام</a>
+    </div>
+</div>
+</section>
+
+<section class="subpane" data-tab="accounts" data-title="👤 حسابات الأساتذة">
+<div class="panel">
+    <h3>👤 ربط حسابات الأساتذة</h3>
+    <div class="panel-body">
+      <p style="font-size:13px;color:#7a6a55;line-height:1.9;margin:0 0 14px">
+        لكل أستاذ حساب دخول يرى فيه <b>حلقاته هو فقط</b> (الرئيسية، الدورات القرآنية، الإحصاءات،
+        وصفحات الحلقات). المدير العام يبقى يرى <b>كل الحلقات وكل الحسابات</b>.
+        الربط المؤقت (أستاذ بديل ليوم واحد) يُحتسب أيضاً، فيرى الأستاذ البديل الحلقة في يومها.
+      </p>
+      <a href="{% url 'teacher_accounts' %}" class="btn-primary" style="text-decoration:none;display:block;text-align:center">👤 فتح واجهة الحسابات</a>
+    </div>
+</div>
+</section>
+
 <section class="subpane" data-tab="sort" data-title="🔀 فرز الطلاب">
 <div class="panel">
     <h3>🔀 فرز الطلاب بين الحلقات</h3>
@@ -196,7 +251,7 @@
         فصل طالب من اللوحة <b>لا يحذف سجله</b>: حضوره وتسميعه يبقيان محفوظين، ويظهر في «المفصولون»
         لتعيده إلى حلقة عند عودته.
       </p>
-      <a href="{% url 'withdrawn_students' %}" class="btn-secondary" style="text-decoration:none;display:block;text-align:center">🚪 الطلاب المفصولون</a>
+      <a href="#withdrawn" class="btn-secondary" style="text-decoration:none;display:block;text-align:center">⏳ المفصولون وقائمة الانتظار</a>
     </div>
 </div>
 </section>
