@@ -1,5 +1,5 @@
 from django.contrib.auth import views as auth_views
-from django.urls import path
+from django.urls import include, path
 from . import views
 
 urlpatterns = [
@@ -113,4 +113,7 @@ urlpatterns = [
     path('recitation/student/<int:student_id>/add/', views.recitation_add, name='recitation_add'),
     path('recitation/<int:rec_id>/update/', views.recitation_update, name='recitation_update'),
     path('recitation/<int:rec_id>/delete/', views.recitation_delete, name='recitation_delete'),
+
+    # ── واجهة REST للأستاذ (تطبيق مستقل: صفحة الحلقة + إحصاءاته) ──
+    path('api/v1/teacher/', include('halaqat.api.urls')),
 ]
