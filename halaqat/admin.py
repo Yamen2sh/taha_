@@ -1,7 +1,7 @@
 from django.contrib import admin
 from .models import (
     Teacher, Circle, Student, Attendance, TeacherAttendance,
-    Course, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance, Sabr, Recitation,
+    Course, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance, Sabr, Recitation, AssistantQuery,
 )
 
 
@@ -27,8 +27,12 @@ class StudentAdmin(admin.ModelAdmin):
 
 @admin.register(Attendance)
 class AttendanceAdmin(admin.ModelAdmin):
-    list_display = ('student', 'circle', 'date', 'status')
-    list_filter = ('circle', 'status', 'date')
+    list_display = ('student', 'date', 'status', 'student_circle')
+    list_filter = ('status', 'date', 'student__circle')
+
+    @admin.display(description='الحلقة (الحالية للطالب)')
+    def student_circle(self, obj):
+        return obj.student.circle if obj.student_id else None
     date_hierarchy = 'date'
 
 
@@ -79,7 +83,15 @@ class SabrAdmin(admin.ModelAdmin):
 
 @admin.register(Recitation)
 class RecitationAdmin(admin.ModelAdmin):
-    list_display = ('student', 'circle', 'date', 'kind', 'grade')
-    list_filter = ('circle', 'kind', 'grade', 'date')
+    list_display = ('student', 'date', 'kind', 'mode', 'from_page', 'to_page', 'grade')
+    list_filter = ('kind', 'mode', 'grade', 'date', 'student__circle')
     search_fields = ('student__name',)
     date_hierarchy = 'date'
+
+
+@admin.register(AssistantQuery)
+class AssistantQueryAdmin(admin.ModelAdmin):
+    list_display = ('user', 'question', 'via', 'rows', 'ok', 'created_at')
+    list_filter = ('via', 'ok', 'user')
+    search_fields = ('question', 'user')
+    readonly_fields = ('created_at',)

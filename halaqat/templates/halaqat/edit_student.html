@@ -21,12 +21,20 @@
       {{ form.circle }}
     </div>
     <div class="field">
-      <label for="{{ form.birth_date.id_for_label }}">تاريخ الميلاد (اختياري — لحساب العمر)</label>
+      <label for="{{ form.birth_date.id_for_label }}">سنة الميلاد (اختياري — لحساب العمر)</label>
       {{ form.birth_date }}
     </div>
     <div class="field">
       <label for="{{ form.phone.id_for_label }}">رقم الهاتف (اختياري)</label>
       {{ form.phone }}
+    </div>
+    <div class="field">
+      <label for="{{ form.phone_alt1.id_for_label }}">{{ form.phone_alt1.label }} (اختياري)</label>
+      {{ form.phone_alt1 }}
+    </div>
+    <div class="field">
+      <label for="{{ form.phone_alt2.id_for_label }}">{{ form.phone_alt2.label }} (اختياري)</label>
+      {{ form.phone_alt2 }}
     </div>
     <div class="field">
       <label for="{{ form.notes.id_for_label }}">ملاحظات (اختياري)</label>

@@ -1,12 +1,13 @@
 from django.contrib.auth import views as auth_views
-from django.urls import path
-from . import views
+from django.urls import include, path
+from . import teacher_api, views
 
 urlpatterns = [
-    path('', auth_views.LoginView.as_view(template_name='registration/login.html'), name='login'),
+    path('', auth_views.LoginView.as_view(template_name='registration/login.html', redirect_authenticated_user=True), name='login'),
     path('logout/', auth_views.LogoutView.as_view(), name='logout'),
 
     path('home/', views.home, name='home'),
+    path('sw.js', views.service_worker, name='service_worker'),
     path('help/', views.help_page, name='help_page'),
     path('circles/', views.circles_list, name='circles_list'),
     path('circles/<int:circle_id>/', views.circle_detail, name='circle_detail'),
@@ -59,15 +60,71 @@ urlpatterns = [
     # ── صفحة المطور ──
     path('developer/', views.developer_page, name='developer_page'),
     path('developer/cache/refresh/', views.developer_cache_refresh, name='developer_cache_refresh'),
+    path('developer/ai/save/', views.developer_ai_save, name='developer_ai_save'),
+    path('developer/ai/test/', views.developer_ai_test, name='developer_ai_test'),
+    path('developer/ai/models/', views.developer_ai_models, name='developer_ai_models'),
+    path('developer/sqlite/export/', views.developer_sqlite_export, name='developer_sqlite_export'),
+    path('developer/sqlite/import/', views.developer_sqlite_import, name='developer_sqlite_import'),
+    path('developer/fill-defaults/', views.developer_fill_defaults, name='developer_fill_defaults'),
+    path('developer/migrate/', views.developer_run_migrations, name='developer_run_migrations'),
+    path('developer/migrate/repair/', views.developer_repair_migrations, name='developer_repair_migrations'),
 
     # ── فرز الطلاب بالسحب والإفلات (لوحة التحكم) ──
     path('admin-panel/sort-students/', views.sort_students_page, name='sort_students'),
     path('admin-panel/sort-students/move/', views.sort_students_move, name='sort_students_move'),
+    path('admin-panel/sort-students/add/', views.sort_students_add, name='sort_students_add'),
+    path('admin-panel/sort-students/teacher-move/', views.sort_students_teacher_move, name='sort_students_teacher_move'),
+    path('admin-panel/sort-students/delete/', views.sort_students_delete, name='sort_students_delete'),
+    path('admin-panel/sort-students/circle-info/', views.sort_students_circle_delete_info, name='sort_students_circle_info'),
+    # تصدير لوحة الفرز: ورقة كامل الحلقات (PDF) وجدول Excel
+    path('admin-panel/sort-students/export/<str:fmt>/', views.sort_students_export, name='sort_students_export'),
+    # ترتيب الحلقات بالسحب والإفلات (display_order)
+    path('admin-panel/circles-order/', views.circles_order_page, name='circles_order'),
+    path('admin-panel/circles-order/save/', views.circles_reorder, name='circles_reorder'),
+
+    # ── المفصولون: سجلات محفوظة يمكن إعادتها إلى حلقة ──
+    path('admin-panel/withdrawn/', views.withdrawn_students_page, name='withdrawn_students'),
+    path('admin-panel/withdrawn/reinstate/', views.withdrawn_student_reinstate, name='withdrawn_student_reinstate'),
+    # ── قائمة الانتظار: تسجيل بلا حلقة (لا حضور ولا غياب) ثم الإسناد لاحقاً ──
+    path('admin-panel/waiting/add/', views.waiting_student_add, name='waiting_student_add'),
+    path('admin-panel/waiting/move/', views.waiting_student_move, name='waiting_student_move'),
+
+    # ── أرقام الطلاب: جهات اتصال + استيراد/تصدير Excel ──
+    path('admin-panel/phones/', views.phones_page, name='phones_page'),
+    path('admin-panel/phones/export/<str:fmt>/', views.phones_export, name='phones_export'),
+    path('admin-panel/phones/template/', views.phones_template, name='phones_template'),
+
+    # ── ربط حسابات الأساتذة: كل أستاذ يرى حلقاته فقط ──
+    path('admin-panel/teacher-accounts/', views.teacher_accounts_page, name='teacher_accounts'),
+
+    # ── ربط كل أستاذ بحلقته (ويسمح بربط مؤقت ليوم واحد) ──
+    path('admin-panel/teacher-links/', views.teacher_links_page, name='teacher_links'),
+    path('admin-panel/teacher-links/set/', views.teacher_link_set, name='teacher_link_set'),
 
     # ── التسميع (القرآن الكريم) حلقةً حلقة ──
+    # ── المساعد الإحصائي (ذكاء اصطناعي) ──
+    path('stats/assistant/', views.stats_assistant_page, name='stats_assistant'),
+    path('stats/assistant/ask/', views.stats_assistant_ask, name='stats_assistant_ask'),
+    path('stats/assistant/run/', views.stats_assistant_run, name='stats_assistant_run'),
+    path('stats/assistant/export/<str:fmt>/', views.stats_assistant_export, name='stats_assistant_export'),
+
     path('recitation/', views.recitation_page, name='recitation_page'),
     path('recitation/student/<int:student_id>/', views.recitation_student_info, name='recitation_student_info'),
     path('recitation/student/<int:student_id>/add/', views.recitation_add, name='recitation_add'),
     path('recitation/<int:rec_id>/update/', views.recitation_update, name='recitation_update'),
     path('recitation/<int:rec_id>/delete/', views.recitation_delete, name='recitation_delete'),
+
+    # ── واجهة REST للأستاذ (تطبيق مستقل: صفحة الحلقة + إحصاءاته) ──
+    path('api/v1/teacher/', include('halaqat.api.urls')),
+
+    # ── واجهة تطبيق الأساتذة (Flutter) — عقد JSON خاص بالتطبيق ──
+    path('api/teacher-app/login/', teacher_api.login, name='teacher_app_login'),
+    path('api/teacher-app/ping/', teacher_api.ping, name='teacher_app_ping'),
+    path('api/teacher-app/circle/students/', teacher_api.circle_students, name='teacher_app_students'),
+    path('api/teacher-app/circle/attendance/', teacher_api.circle_attendance, name='teacher_app_attendance'),
+    path('api/teacher-app/circle/stats/', teacher_api.circle_stats, name='teacher_app_stats'),
+    path('api/teacher-app/recitations/add/', teacher_api.recitation_add, name='teacher_app_recitation_add'),
+    path('api/teacher-app/recitations/update/', teacher_api.recitation_update, name='teacher_app_recitation_update'),
+    path('api/teacher-app/recitations/delete/', teacher_api.recitation_delete, name='teacher_app_recitation_delete'),
+    path('api/teacher-app/student-recitations/', teacher_api.student_recitations, name='teacher_app_student_recitations'),
 ]
