@@ -34,6 +34,62 @@ def is_viewer(user):
     return cache
 
 
+TEACHER_GROUP = 'أستاذ'
+
+
+def teacher_of(user):
+    """الأستاذ المرتبط بهذا الحساب (أو None). المدير العام بلا ارتباط — يرى كل شيء."""
+    if not user or not user.is_authenticated or user.is_superuser:
+        return None
+    from .models import TeacherAccount
+    try:
+        acc = user.teacher_account
+    except Exception:                      # لا صف ربط، أو الجدول غير مُرحَّل بعد
+        return None
+    return acc.teacher
+
+
+def scoped_circles(user, circles):
+    """
+    يضيّق قائمة الحلقات حسب صلاحية المستخدم:
+      • المدير العام (أو أي حساب إداري غير مرتبط بأستاذ): كل الحلقات.
+      • حساب أستاذ: حلقاته هو فقط (الأساسية + البديلة)، زائد أي حلقة رُبط بها صراحةً
+        في «ربط حسابات الأساتذة».
+    `circles` قائمة قواميس من cache_utils.circles().
+    """
+    teacher = teacher_of(user)
+    if teacher is None:
+        return list(circles)
+    allowed = set()
+    for c in circles:
+        if (c.get('teacher') or {}).get('id') == teacher.id:
+            allowed.add(c['id'])
+        if (c.get('substitute') or {}).get('id') == teacher.id:
+            allowed.add(c['id'])
+    from .models import TeacherAccount
+    try:
+        extra = set(TeacherAccount.objects.filter(user=user).values_list('teacher__circles__id', flat=True))
+        allowed |= {x for x in extra if x}
+    except Exception:
+        pass
+    return [c for c in circles if c['id'] in allowed]
+
+
+def can_use_circle(user, circle_id):
+    """هل يملك المستخدم حق الوصول إلى هذه الحلقة؟ (المدير: نعم دائماً)."""
+    teacher = teacher_of(user)
+    if teacher is None:
+        return True
+    if not circle_id:
+        return False
+    from .models import Circle, TeacherAccount
+    if Circle.objects.filter(pk=circle_id, teacher=teacher).exists():
+        return True
+    if Circle.objects.filter(pk=circle_id, substitute_teacher=teacher).exists():
+        return True
+    return TeacherAccount.objects.filter(user=user, teacher__circles__id=circle_id).exists()
+
+
 def superuser_required(view_func):
     """
     يقصر الصفحة على المدير العام (superuser): صفحة المطور، النسخ الاحتياطي، الاستيراد والترحيل.
@@ -82,6 +138,8 @@ _NAV_MAIN = [
     ('recitation_page', 'recitation', '🎙', 'الدورات القرآنية'),
 ]
 _NAV_MORE = [
+    ('withdrawn_students', 'withdrawn', '⏳', 'المفصولون والانتظار'),
+    ('phones_page', 'phones', '📇', 'أرقام الطلاب'),
     ('teachers_list', 'teachers', '👨‍🏫', 'الأساتذة'),
     ('stats_page', 'stats', '📊', 'الإحصائيات'),
     ('admin_panel', 'admin', '⚙️', 'لوحة التحكم'),

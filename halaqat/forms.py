@@ -11,7 +11,10 @@ class TeacherForm(forms.ModelForm):
         fields = ['name', 'phone']
         widgets = {
             'name': forms.TextInput(attrs={'placeholder': 'اسم الأستاذ الجديد'}),
-            'phone': forms.TextInput(attrs={'placeholder': 'رقم الهاتف (اختياري)'}),
+            'phone': forms.TextInput(attrs={'placeholder': 'رقم الهاتف (اختياري)', 'dir': 'ltr'}),
+            # رقمان احتياطيان: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب
+            'phone_alt1': forms.TextInput(attrs={'placeholder': 'يُجرَّب إن تعذّر الأول', 'dir': 'ltr'}),
+            'phone_alt2': forms.TextInput(attrs={'placeholder': 'ثم هذا إن تعذّر الاثنان', 'dir': 'ltr'}),
         }
 
 
@@ -56,12 +59,14 @@ class StudentForm(forms.ModelForm):
     بلا حلقة، فلا تُسجَّل له سجلات حضور ولا غياب حتى يُسند إلى حلقة."""
     class Meta:
         model = Student
-        fields = ['name', 'circle', 'birth_date', 'phone', 'notes']
+        fields = ['name', 'circle', 'birth_date', 'phone', 'phone_alt1', 'phone_alt2', 'notes']
         labels = {
             'name': 'اسم الطالب',
             'circle': 'الحلقة (اتركها فارغة لقائمة الانتظار)',
             'birth_date': 'سنة الميلاد',
             'phone': 'رقم الهاتف',
+            'phone_alt1': 'رقم احتياطي ١',
+            'phone_alt2': 'رقم احتياطي ٢',
             'notes': 'ملاحظات',
         }
         widgets = {
@@ -72,7 +77,10 @@ class StudentForm(forms.ModelForm):
                 'placeholder': str(timezone.localdate().year - 12),
                 'min': 1940, 'max': timezone.localdate().year, 'step': 1,
                 'inputmode': 'numeric'}),
-            'phone': forms.TextInput(attrs={'placeholder': 'رقم الهاتف (اختياري)'}),
+            'phone': forms.TextInput(attrs={'placeholder': 'رقم الهاتف (اختياري)', 'dir': 'ltr'}),
+            # رقمان احتياطيان: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب
+            'phone_alt1': forms.TextInput(attrs={'placeholder': 'يُجرَّب إن تعذّر الأول', 'dir': 'ltr'}),
+            'phone_alt2': forms.TextInput(attrs={'placeholder': 'ثم هذا إن تعذّر الاثنان', 'dir': 'ltr'}),
             'notes': forms.TextInput(attrs={'placeholder': 'رقم ولي الأمر، ملاحظات... (اختياري)'}),
         }
 

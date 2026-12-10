@@ -67,8 +67,11 @@ def _ref(key, builder, ttl=REF_TTL):
 def _build_circles():
     from django.db.models import Count, Q
     from .models import Circle
+    # عدد الطلاب = المسنَدون فعلاً للحلقة (لا مفصول، لا موقوف في الحاوية) — نفس تعريف
+    # الحضور والاكتمال، حتى لا تختلف الأرقام بين الصفحات.
     qs = (Circle.objects.select_related('teacher', 'substitute_teacher')
-          .annotate(n=Count('students', filter=Q(students__parked_at__isnull=True)))
+          .annotate(n=Count('students', filter=Q(students__parked_at__isnull=True,
+                                                 students__withdrawn_at__isnull=True)))
           .order_by('display_order', 'name', 'id'))
     return [{
         'id': c.id, 'name': c.name, 'description': c.description, 'display_order': c.display_order,

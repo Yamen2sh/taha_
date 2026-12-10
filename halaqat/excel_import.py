@@ -309,7 +309,7 @@ def import_workbook(wb, mode='merge'):
             to_page = _xid(row, 15) or quran.page_of(to_surah, to_ayah)
             surah_mode = surah_no.get(_clean(_cell(row, 16))) if _clean(_cell(row, 16)) else None
             rec_objs.append(Recitation(
-                student=s, circle=circle or s.circle, date=d,
+                student=s, date=d,
                 kind=kind_map.get(_clean(_cell(row, 3)), 'new'),
                 mode='surah' if surah_mode else 'pages',
                 surah=surah_mode,
@@ -334,7 +334,8 @@ def import_workbook(wb, mode='merge'):
                 s = student_ref(_xid(row, 5), _cell(row, 3), circle)
                 if s and (s.id, d) not in att_existing:
                     att_existing.add((s.id, d))
-                    att_objs.append(Attendance(student=s, circle=circle, date=d, status=status))
+                    # سجل الحضور مرتبط بالطالب وحده — الحلقة تُقرأ من بطاقة الطالب
+                    att_objs.append(Attendance(student=s, date=d, status=status))
             elif kind == 'أستاذ':
                 t = teacher_ref(_xid(row, 5), _cell(row, 3))
                 if t and (t.id, circle.id, d) not in tatt_existing:

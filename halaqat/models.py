@@ -61,7 +61,8 @@ class Circle(models.Model):
 
     @property
     def student_count(self):
-        return self.students.filter(parked_at__isnull=True).count()
+        """عدد المسنَدين فعلاً: لا مفصول ولا موقوف في الحاوية (نفس تعريف الحضور)."""
+        return self.students.filter(parked_at__isnull=True, withdrawn_at__isnull=True).count()
 
     def teacher_on(self, date):
         """
@@ -75,10 +76,30 @@ class Circle(models.Model):
     def is_substituted_on(self, date):
         return bool(self.substitute_teacher_id and self.substitute_date and date and self.substitute_date == date)
 
+    def current_students(self):
+        """الطلاب المسنَدون لهذه الحلقة **الآن** (لا مفصول، لا موقوف في الحاوية)."""
+        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True)
+
+    def current_student_count(self):
+        return self.current_students().count()
+
+    def session_days(self, start=None, end=None):
+        """
+        أيام الدوام الفعلية للحلقة = أي يوم سُجّل فيه حضور لطالب **من طلابها الحاليين**.
+        لا تعتمد على حلقة السجل (لم يبقَ للسجل حلقة)، فالحلقة لا تتلوّث بأيام حلقة أخرى،
+        والطالب المنتقل يأخذ أيامه التاريخية معه إلى حلقته الجديدة.
+        """
+        qs = Attendance.objects.filter(student__circle=self, student__withdrawn_at__isnull=True)
+        if start:
+            qs = qs.filter(date__gte=start)
+        if end:
+            qs = qs.filter(date__lte=end)
+        return set(qs.values_list('date', flat=True).distinct())
+
     def attendance_rate(self, days=30):
         """نسبة الحضور خلال آخر عدد أيام محدد (احتساب: (حاضر+تأخر) / (حاضر+تأخر+غائب))"""
         since = timezone.localdate() - datetime.timedelta(days=days)
-        qs = Attendance.objects.filter(circle=self, date__gte=since)
+        qs = Attendance.objects.filter(student__circle=self, date__gte=since)
         total = qs.exclude(status='excused').count()
         if total == 0:
             return None
@@ -87,8 +108,8 @@ class Circle(models.Model):
 
     def attendance_progress(self, date):
         """هل تم تسجيل حضور الجميع (كل الطلاب + الأستاذ) في هذا التاريخ؟ يُستخدم لتلوين كرت الحلقة."""
-        total = self.student_count
-        recorded = Attendance.objects.filter(circle=self, date=date).count()
+        total = self.current_student_count()
+        recorded = Attendance.objects.filter(student__circle=self, date=date).count()
         if self.teacher:
             total += 1
             if TeacherAttendance.objects.filter(teacher=self.teacher, circle=self, date=date).exists():
@@ -121,6 +142,9 @@ class Student(models.Model):
     """طالب داخل حلقة — سجله لا يُحذف، بل يُفصل ثم يُعاد."""
     name = models.CharField('اسم الطالب', max_length=150)
     phone = models.CharField('رقم الهاتف', max_length=20, blank=True)
+    # رقمان احتياطيان لولي الأمر: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب.
+    phone_alt1 = models.CharField('رقم احتياطي ١', max_length=20, blank=True, default='')
+    phone_alt2 = models.CharField('رقم احتياطي ٢', max_length=20, blank=True, default='')
     circle = models.ForeignKey(
         Circle, verbose_name='الحلقة',
         # SET_NULL (لا CASCADE): حذف حلقة يجب ألّا يمحو سجلات طلابها — يصبحون «بلا حلقة»
@@ -177,6 +201,18 @@ class Student(models.Model):
         if not self.birth_date:
             return None
         return age_from_birth_date(self.birth_date)
+
+    def phones(self):
+        """
+        كل أرقام الطالب الصالحة بالترتيب: الأساسي ثم الاحتياطيان.
+        الرقم «-» أو «—» يعني خانة ناقصة لا رقماً، فيُتجاهل.
+        """
+        out = []
+        for raw in (self.phone, self.phone_alt1, self.phone_alt2):
+            val = (raw or '').strip()
+            if val and val not in ('-', '—') and val not in out:
+                out.append(val)
+        return out
 
     @property
     def is_parked(self):
@@ -252,7 +288,15 @@ class Student(models.Model):
 
 
 class Attendance(models.Model):
-    """سجل حضور يومي لطالب في حلقة - سجل تاريخي بالتاريخ"""
+    """
+    سجل حضور يومي لطالب — **مرتبط بالطالب وحده، بلا حلقة**.
+
+    لماذا بلا حلقة؟ لأن الحلقة صفة متغيّرة في حياة الطالب، لا صفة ثابتة في السجل.
+    حين كان السجل يحمل حلقة، كان نقل الطالب بين الحلقات يُبقي سجلاته القديمة على
+    الحلقة السابقة، فتنقسم أرقامه بين حلقتين وتختلّ الإحصاءات ومؤشرات اكتمال الحضور.
+    الآن: الحلقة تُقرأ دائماً من `student.circle` الحالية، والحضور يتبع الطالب أينما انتقل.
+    أيام دوام الحلقة تُشتق من حضور طلابها الحاليين (`Circle.session_days`).
+    """
 
     STATUS_CHOICES = [
         ('present', 'حاضر'),
@@ -264,11 +308,6 @@ class Attendance(models.Model):
     student = models.ForeignKey(
         Student, verbose_name='الطالب',
         on_delete=models.CASCADE, related_name='attendance_records',
-    )
-    circle = models.ForeignKey(
-        Circle, verbose_name='الحلقة',
-        # SET_NULL: حذف الحلقة لا يمحو سجل الحضور — يبقى السجل مربوطاً بالطالب.
-        on_delete=models.SET_NULL, null=True, blank=True, related_name='attendance_records',
     )
     date = models.DateField('التاريخ', default=timezone.now)
     status = models.CharField('الحالة', max_length=10, choices=STATUS_CHOICES, default='present')
@@ -490,11 +529,8 @@ class Recitation(models.Model):
         Student, verbose_name='الطالب',
         on_delete=models.CASCADE, related_name='recitations',
     )
-    circle = models.ForeignKey(
-        Circle, verbose_name='الحلقة',
-        # SET_NULL: حذف الحلقة لا يمحو سجل التسميع.
-        on_delete=models.SET_NULL, null=True, blank=True, related_name='recitations',
-    )
+    # لا حقل «حلقة» هنا عمداً: التسميع يخصّ الطالب لا الحلقة، فحلقته تُقرأ من
+    # student.circle الحالية — فلا يضيع تسميعه القديم عند نقله بين الحلقات.
     date = models.DateField('تاريخ التسميع', default=timezone.localdate)
     kind = models.CharField('النوع', max_length=10, choices=KIND_CHOICES, default='new')
     mode = models.CharField('طريقة التسميع', max_length=6, choices=MODE_CHOICES, default='pages')
@@ -604,6 +640,35 @@ class Recitation(models.Model):
         except Exception:
             return None
 
+
+
+class TeacherAccount(models.Model):
+    """
+    ربط حساب دخول بأستاذ: حين يدخل الأستاذ بحسابه يرى **حلقاته هو فقط**.
+
+    • المدير العام (superuser) غير مقيَّد بهذا الجدول: يرى كل الحلقات دائماً.
+    • كل أستاذ يُربط بحساب واحد (OneToOne)؛ والحلقة قد تُربط بأكثر من حساب — لكن
+      عملياً كل أستاذ يرى حلقاته من `Circle.teacher` و`Circle.substitute_teacher`
+      تلقائياً، وهذا الجدول يضيف الربط الصريح عند الحاجة (أستاذ بحلقة ليست له).
+    """
+
+    user = models.OneToOneField(
+        'auth.User', verbose_name='حساب الدخول',
+        on_delete=models.CASCADE, related_name='teacher_account',
+    )
+    teacher = models.ForeignKey(
+        Teacher, verbose_name='الأستاذ',
+        on_delete=models.CASCADE, related_name='accounts',
+    )
+    created_at = models.DateTimeField('تاريخ الربط', auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'ربط حساب أستاذ'
+        verbose_name_plural = 'ربط حسابات الأساتذة'
+        ordering = ['teacher__name']
+
+    def __str__(self):
+        return f'{self.user.get_username()} ← {self.teacher.name}'
 
 
 class AssistantQuery(models.Model):

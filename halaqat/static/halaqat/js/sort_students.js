@@ -570,6 +570,15 @@
       b.title = 'لا يملك سجلات قبل بداية الشهر — فهو جديد';
       nm.appendChild(b);
     }
+    // ⏳ : تحويل الطالب إلى قائمة الانتظار مباشرةً من بطاقته
+    const wb = document.createElement('button');
+    wb.type = 'button';
+    wb.className = 'dn-waitbtn';
+    wb.dataset.waitStudent = s.id;
+    wb.dataset.name = s.name;
+    wb.textContent = '⏳';
+    wb.title = 'تحويل الطالب إلى قائمة الانتظار';
+    el.appendChild(wb);
     const x = document.createElement('button');
     x.type = 'button';
     x.className = 'dn-del';
@@ -684,7 +693,7 @@
   }
   board.addEventListener('click', e => {
     if (dragStartedAt && Date.now() - dragStartedAt < 600) { dragStartedAt = 0; return; }  // نقرة تابعة لسحب
-    if (e.target.closest('.dn-del, .dn-tdel, .dn-addone, .dn-quickadd, .dn-inline-add')) return;
+    if (e.target.closest('.dn-del, .dn-tdel, .dn-addone, .dn-quickadd, .dn-inline-add, .dn-waitbtn')) return;
     const col = e.target.closest(COL_SEL);
     // نقرة على حاوية وهناك بطاقة مُعلَّمة ⇒ تنفيذ النقل
     if (picked && col) {
@@ -840,6 +849,17 @@
 
   // أزرار ✕ داخل اللوحة
   board.addEventListener('click', e => {
+    const waitBtn = e.target.closest('[data-wait-student]');
+    if (waitBtn) {
+      // تحويل مباشر إلى قائمة الانتظار: يخرج من الحلقة ويبقى سجله وحضوره محفوظين
+      const card = waitBtn.closest('.dn-card');
+      const waitCol = colById('waiting');
+      if (!waitCol) { toast('❌ عمود قائمة الانتظار غير موجود في اللوحة', 'error'); return; }
+      const from = card.closest(COL_SEL);
+      if (from === waitCol) { setStatus('الطالب في قائمة الانتظار بالفعل'); return; }
+      doMove(card, from, waitCol, false);
+      return;
+    }
     const st = e.target.closest('[data-del-student]');
     const ci = e.target.closest('[data-del-circle]');
     const out = e.target.closest('[data-out-teacher]');

@@ -1248,6 +1248,12 @@ label.shake{animation:shakeX .3s 2}
   transition:background .1s,color .1s,border-color .1s}
 .dn-del:hover,.dn-tdel:hover{background:var(--error-bg);color:#a8322a;border-color:#e6c4c0}
 .dn-head .dn-del{margin-inline-start:2px}
+/* ⏳ تحويل الطالب إلى قائمة الانتظار من بطاقته */
+.dn-waitbtn{flex-shrink:0;width:22px;height:22px;border-radius:7px;border:1px solid transparent;
+  background:transparent;color:#c3b39c;font:inherit;font-size:11px;line-height:1;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;padding:0;margin-inline-end:2px;
+  transition:background .1s,color .1s,border-color .1s}
+.dn-waitbtn:hover{background:#fdf3e3;color:#b45309;border-color:#e8d3ab}
 .dn-teacher-card .dn-tdel{width:20px;height:20px;margin:0 4px 0 2px}
 .dn-head-txt{min-width:0}
 /* عنصر في سلة الحذف: يبقى ظاهراً لكنه «كأنه محذوف» */

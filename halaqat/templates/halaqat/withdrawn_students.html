@@ -1,6 +1,6 @@
 {% extends "halaqat/base.html" %}
 {% load static %}
-{% block title %}قائمة الانتظار والمفصولون — مسجد طه{% endblock %}
+{% block title %}المفصولون وقائمة الانتظار — مسجد طه{% endblock %}
 {% block content %}
 <style>
   .page-wrap{max-width:none}
@@ -30,10 +30,10 @@
   .wd-btn.ghost{background:#fff;color:#8a5a2a;border:1px solid #e0cdb0}
 </style>
 
-<a href="{% url 'admin_panel' %}#sort" class="back-link">→ رجوع للوحة التحكم</a>
+<a href="{% url 'admin_panel' %}#students" class="back-link">→ رجوع للوحة التحكم</a>
 
 <div class="page-header dn-pageheader">
-  <h2>⏳ قائمة الانتظار والمفصولون</h2>
+  <h2>⏳ المفصولون وقائمة الانتظار</h2>
   <div class="desc">
     <b>قائمة الانتظار</b>: طلاب سُجّلوا بكل بياناتهم ولم يُسندوا إلى حلقة بعد — لا سجلات حضور
     ولا غياب لهم، ولا يظهرون مع الحلقات. اسحبهم إلى حلقة من <a href="{% url 'sort_students' %}">لوحة الفرز</a>

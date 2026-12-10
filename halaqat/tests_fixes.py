@@ -12,6 +12,12 @@
   • Gemini: النماذج القديمة تُستبدل تلقائياً عند 404، إعادة المحاولة للأعطال العابرة، ومستوى التفكير.
   • استيراد SQLite: يفهم صيغ التواريخ المختلفة، يحفظ أختام الوقت الأصلية، ويرفض القيم الإلزامية الفارغة برسالة واضحة.
   • الإحصاءات تحسب المسنَدين لحلقات فقط (لا مفصول/منتظر/موقوف) وتتبع حلقة الطالب الحالية بعد النقل.
+  • سجل الحضور والتسميع بلا حقل حلقة: الأرقام تتبع الطالب أينما انتقل، ومؤشر الاكتمال
+    وأيام الدوام يُشتقّان من طلاب الحلقة الحاليين.
+  • الأرقام الاحتياطية: يُجرَّب الرقم التالي عند تعذّر الإرسال أو إن لم يكن على واتساب.
+  • تصدير جهات الاتصال/Excel واستيراد الأرقام (الفارغ لا يمسح).
+  • نطاق حساب الأستاذ: حلقاته فقط؛ المدير يرى الكل.
+  • «الدورات القرآنية»: تاغات حلقات صغيرة بدل البطاقات الكبيرة.
 """
 import datetime
 import json
@@ -25,7 +31,8 @@ from django.utils import timezone
 
 from halaqat import ai_query, cache_utils, sqlite_transfer, views
 from halaqat.forms import ViewerAccountForm, WhatsAppAbsentForm
-from halaqat.models import Attendance, Circle, Course, Student, Teacher, TeacherAttendance
+from halaqat.models import (Attendance, Circle, Course, Recitation, Student, Teacher,
+                            TeacherAttendance)
 
 
 class _NoWarmup:
@@ -298,7 +305,7 @@ class CirclesOverviewSubstituteTests(_NoWarmup, TestCase):
         sub = Teacher.objects.create(name='البديل')
         circle = Circle.objects.create(name='حلقة', teacher=main, substitute_teacher=sub, substitute_date=today)
         student = Student.objects.create(name='طالب', circle=circle)
-        Attendance.objects.create(student=student, circle=circle, date=today, status='present')
+        Attendance.objects.create(student=student, date=today, status='present')
         # الأستاذ الأساسي لم يُسجَّل له شيء، والبديل سُجِّل: الحلقة مكتملة
         TeacherAttendance.objects.create(teacher=sub, circle=circle, date=today, status='present')
         cache_utils.invalidate_all()
@@ -331,7 +338,7 @@ class WhatsAppAbsentSendTests(_NoWarmup, TestCase):
         self.no_phone = Student.objects.create(name='بلا رقم', circle=self.circle, phone='-')
         self.with_phone = Student.objects.create(name='برقم', circle=self.circle, phone='0501234567')
         for student in (self.no_phone, self.with_phone):
-            Attendance.objects.create(student=student, circle=self.circle, date=self.day, status='absent')
+            Attendance.objects.create(student=student, date=self.day, status='absent')
 
     @mock.patch('halaqat.views.time.sleep')
     @mock.patch('halaqat.views.send_telegram_message')
@@ -341,7 +348,7 @@ class WhatsAppAbsentSendTests(_NoWarmup, TestCase):
         views._send_whatsapp_absent_messages(self.day, None, 'غاب {student_name}')
         send_wa.assert_called_once()
         summary = send_tg.call_args[0][0]
-        self.assertIn('\u274c فشل/غير مُرسل: لا يوجد', summary)
+        self.assertIn('\u274c فشل في كل الأرقام: لا يوجد', summary)
         self.assertIn('\u23ed أرقام ناقصة/غير صالحة: بلا رقم', summary)
 
     @mock.patch('halaqat.views.connections')
@@ -547,7 +554,7 @@ class StatsEnrolledOnlyTests(TestCase):
 
     def _att(self, student, circle, status='present', days=None):
         for d in (days if days is not None else self.days):
-            Attendance.objects.create(student=student, circle=circle, date=d, status=status)
+            Attendance.objects.create(student=student, date=d, status=status)
 
     def _people(self, scope=None):
         from django.http import HttpRequest, QueryDict
@@ -559,10 +566,10 @@ class StatsEnrolledOnlyTests(TestCase):
     def test_withdrawn_waiting_parked_are_excluded(self):
         inside = Student.objects.create(name='داخل', circle=self.a)
         self._att(inside, self.a)
-        gone = Student.objects.create(name='مفصول', circle=None, withdrawn_at=timezone.now())
+        gone = Student.objects.create(name='طالب_مسحوب', circle=None, withdrawn_at=timezone.now())
         self._att(gone, self.a, status='absent')
-        waiting = Student.objects.create(name='منتظر', circle=None, waiting_since=timezone.now())
-        parked = Student.objects.create(name='موقوف', circle=None, parked_at=timezone.now())
+        waiting = Student.objects.create(name='طالب_منتظر', circle=None, waiting_since=timezone.now())
+        parked = Student.objects.create(name='طالب_موقوف', circle=None, parked_at=timezone.now())
         self._att(parked, self.a)
         cache_utils.invalidate_stats()
 
@@ -611,15 +618,266 @@ class StatsEnrolledOnlyTests(TestCase):
     def test_stats_page_and_pdf_exclude_non_enrolled(self):
         inside = Student.objects.create(name='داخل', circle=self.a)
         self._att(inside, self.a)
-        gone = Student.objects.create(name='مفصول', circle=None, withdrawn_at=timezone.now())
+        gone = Student.objects.create(name='طالب_مسحوب', circle=None, withdrawn_at=timezone.now())
         self._att(gone, self.a)
-        waiting = Student.objects.create(name='منتظر', circle=None, waiting_since=timezone.now())
+        waiting = Student.objects.create(name='طالب_منتظر', circle=None, waiting_since=timezone.now())
         cache_utils.invalidate_stats()
 
         html = self.client.get('/stats/').content.decode()
         self.assertIn('داخل', html)
-        for hidden in ('مفصول', 'منتظر'):
+        for hidden in ('طالب_مسحوب', 'طالب_منتظر'):
             self.assertNotIn(hidden, html)
         pdf = self.client.get('/stats/pdf/')
         self.assertEqual(pdf.status_code, 200)
         self.assertEqual(pdf['Content-Type'], 'application/pdf')
+
+
+class AttendanceFollowsStudentTests(TestCase):
+    """سجل الحضور/التسميع مرتبط بالطالب وحده — لا بالحلقة.
+
+    بلاغ المستخدم: بعد نقل طالب بين حلقتين لم تظهر إحصاءاته القديمة، وبقي مؤشر
+    اكتمال الحضور مرتبطاً بالرقم القديم للحلقة.
+    """
+
+    def setUp(self):
+        from django.test import Client
+        User = get_user_model()
+        self.user = User.objects.create_superuser('unlinkuser', password='pass12345')
+        self.client = Client()
+        self.client.force_login(self.user)
+        self.today = timezone.localdate()
+        self.t = Teacher.objects.create(name='أ. اختبار')
+        self.a = Circle.objects.create(name='حلقة ح', teacher=self.t, display_order=1)
+        self.b = Circle.objects.create(name='حلقة ط', teacher=self.t, display_order=2)
+        self.days = [self.today - datetime.timedelta(days=i) for i in (1, 2, 3)]
+        cache_utils.invalidate_stats()
+
+    def test_record_has_no_circle_field(self):
+        """التصميم المطلوب: لا حقل حلقة في سجل الحضور ولا في التسميع."""
+        self.assertNotIn('circle', [f.name for f in Attendance._meta.get_fields()])
+        self.assertNotIn('circle', [f.name for f in Recitation._meta.get_fields()])
+
+    def test_moved_student_keeps_old_numbers_in_new_circle(self):
+        s = Student.objects.create(name='ناقل', circle=self.a, phone='0944111111')
+        for d in self.days:
+            Attendance.objects.create(student=s, date=d, status='present')
+        s.circle = self.b
+        s.save()
+        cache_utils.invalidate_stats()
+
+        from django.http import HttpRequest, QueryDict
+        def people(scope):
+            r = HttpRequest(); r.GET = QueryDict(f'scope={scope}')
+            return {p['name']: p for p in views._stats_context(r, paginate=False)['students_stats']['people']}
+
+        in_a, in_b = people(self.a.id), people(self.b.id)
+        self.assertEqual(set(in_a), set())                 # لا يظهر في حلقته القديمة
+        self.assertEqual(set(in_b), {'ناقل'})
+        self.assertEqual(in_b['ناقل']['present'], 3)       # أرقامه القديمة ظهرت في الجديدة
+        self.assertEqual(in_b['ناقل']['expected'], 3)
+
+    def test_completion_indicator_uses_current_student_count(self):
+        s1 = Student.objects.create(name='ث١', circle=self.a)
+        s2 = Student.objects.create(name='ث٢', circle=self.a)
+        s3 = Student.objects.create(name='ث٣', circle=self.a)
+        Attendance.objects.create(student=s1, date=self.today, status='present')
+        Attendance.objects.create(student=s2, date=self.today, status='present')
+        Attendance.objects.create(student=s3, date=self.today, status='present')
+        self.assertTrue(self.a.attendance_progress(self.today)['complete']
+                        or self.a.attendance_progress(self.today)['total'] == 4)
+
+        s3.circle = self.b           # الانتقال يقلّص عدد «ألف» فوراً
+        s3.save()
+        # «ألف»: طالبان + الأستاذ = 3 ؛ «باء»: طالب واحد + الأستاذ = 2
+        prog_a = self.a.attendance_progress(self.today)
+        self.assertEqual(prog_a['total'], 3)
+        self.assertEqual(self.b.attendance_progress(self.today)['total'], 2)
+        # المؤشر يتبع العدد الحالي: بعد النقل صار سجلا اليوم 3 في «ألف» وطالبها 2 ⇒ اكتمل
+        self.assertEqual(prog_a['recorded'], 2)
+        # الأستاذ لم يُسجَّل بعد ⇒ 2 من 3، غير مكتمل (المهم أن المقام صار العدد الحالي لا القديم)
+        self.assertFalse(prog_a['complete'])
+
+
+    def test_circle_session_days_follow_current_students(self):
+        s = Student.objects.create(name='يوم', circle=self.a)
+        Attendance.objects.create(student=s, date=self.days[0], status='present')
+        self.assertIn(self.days[0], self.a.session_days())
+        s.circle = self.b
+        s.save()
+        self.assertNotIn(self.days[0], self.a.session_days())   # خرجت معه
+        self.assertIn(self.days[0], self.b.session_days())
+
+
+class StudentAltPhonesTests(TestCase):
+    """الأرقام الاحتياطية: العمودان، والترتيب، وتجربة الرقم التالي عند التعذّر."""
+
+    def setUp(self):
+        self.circle = Circle.objects.create(name='حلقة أرقام')
+        self.day = timezone.localdate()
+
+    def test_phones_order_skips_dashes_and_duplicates(self):
+        s = Student.objects.create(name='أرقام', circle=self.circle,
+                                   phone='0944111111', phone_alt1='-', phone_alt2='0944111111')
+        self.assertEqual(s.phones(), ['0944111111'])
+        s.phone_alt1 = '0955222222'
+        s.phone_alt2 = '0966333333'
+        self.assertEqual(s.phones(), ['0944111111', '0955222222', '0966333333'])
+
+    def test_whatsapp_tries_next_number_when_first_fails(self):
+        s = Student.objects.create(name='متعدد', circle=self.circle,
+                                   phone='0944111111', phone_alt1='0955222222')
+        Attendance.objects.create(student=s, date=self.day, status='absent')
+        tried = []
+
+        def fake_send(chat_id, text):
+            tried.append(chat_id)
+            return chat_id == '963955222222@c.us'      # الأول يفشل، الثاني ينجح
+
+        with mock.patch.object(views, 'send_whatsapp_text', fake_send), \
+             mock.patch.object(views, 'whatsapp_number_available', lambda cid: None), \
+             mock.patch.object(views, 'send_telegram_message', lambda t: None), \
+             mock.patch.object(views.time, 'sleep', lambda n: None):
+            views._send_whatsapp_absent_messages(self.day, None, 'مرحبا {student_name}')
+
+        self.assertEqual(tried, ['963944111111@c.us', '963955222222@c.us'])
+
+    def test_number_not_on_whatsapp_is_skipped_immediately(self):
+        s = Student.objects.create(name='غير_واتساب', circle=self.circle,
+                                   phone='0944111111', phone_alt1='0955222222')
+        Attendance.objects.create(student=s, date=self.day, status='absent')
+        sent = []
+
+        def fake_check(chat_id):
+            return False if chat_id == '963944111111@c.us' else None
+
+        with mock.patch.object(views, 'send_whatsapp_text', lambda c, t: sent.append(c) or True), \
+             mock.patch.object(views, 'whatsapp_number_available', fake_check), \
+             mock.patch.object(views, 'send_telegram_message', lambda t: None), \
+             mock.patch.object(views.time, 'sleep', lambda n: None):
+            views._send_whatsapp_absent_messages(self.day, None, 'مرحبا {student_name}')
+
+        self.assertEqual(sent, ['963955222222@c.us'])   # الأول مستبعَد بالفحص، لم يُرسل له
+
+
+class TeacherAccountScopeTests(TestCase):
+    """حساب الأستاذ يرى حلقاته فقط، والمدير يرى الكل."""
+
+    def setUp(self):
+        from django.test import Client
+        User = get_user_model()
+        self.admin = User.objects.create_superuser('scopeadmin', password='pass12345')
+        self.t1 = Teacher.objects.create(name='أ. واحد')
+        self.t2 = Teacher.objects.create(name='أ. اثنان')
+        self.c1 = Circle.objects.create(name='حلقة س', teacher=self.t1, display_order=1)
+        self.c2 = Circle.objects.create(name='حلقة ص', teacher=self.t2, display_order=2)
+        self.acc_user = User.objects.create_user('teachacc', password='pass12345')
+        from halaqat.models import TeacherAccount
+        TeacherAccount.objects.create(user=self.acc_user, teacher=self.t1)
+        self.c_admin = Client(); self.c_admin.force_login(self.admin)
+        self.c_t = Client(); self.c_t.force_login(self.acc_user)
+        cache_utils.invalidate_reference()
+
+    def test_teacher_sees_only_own_circles(self):
+        home = self.c_t.get('/home/').content.decode()
+        self.assertIn(self.c1.name, home)
+        self.assertNotIn(self.c2.name, home)
+
+    def test_teacher_cannot_open_other_circle(self):
+        r = self.c_t.get(f'/circles/{self.c2.id}/')
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.c_t.get(f'/circles/{self.c1.id}/').status_code, 200)
+
+    def test_admin_sees_everything(self):
+        home = self.c_admin.get('/home/').content.decode()
+        self.assertIn(self.c1.name, home)
+        self.assertIn(self.c2.name, home)
+
+    def test_stats_scope_list_respects_teacher(self):
+        html = self.c_t.get('/stats/').content.decode()
+        self.assertIn(f'value="{self.c1.id}"', html)
+        self.assertNotIn(f'value="{self.c2.id}"', html)
+
+
+class PhoneExportImportTests(TestCase):
+    """تصدير جهات الاتصال وExcel، واستيراد الأرقام."""
+
+    def setUp(self):
+        from django.test import Client
+        User = get_user_model()
+        self.user = User.objects.create_superuser('phoneadmin', password='pass12345')
+        self.client = Client(); self.client.force_login(self.user)
+        self.circle = Circle.objects.create(name='حلقة هواتف')
+        self.s1 = Student.objects.create(name='ه١', circle=self.circle, phone='0944111111')
+        self.s2 = Student.objects.create(name='ه٢', circle=self.circle)
+
+    def test_vcf_has_all_numbers(self):
+        self.s1.phone_alt1 = '0955222222'
+        self.s1.save()
+        r = self.client.get('/admin-panel/phones/export/vcf/')
+        body = r.content.decode()
+        self.assertEqual(r['Content-Type'], 'text/vcard; charset=utf-8')
+        self.assertIn('BEGIN:VCARD', body)
+        self.assertIn('0944111111', body)
+        self.assertIn('0955222222', body)
+
+    def test_xlsx_roundtrip_updates_phones(self):
+        import io
+        from openpyxl import load_workbook
+        r = self.client.get('/admin-panel/phones/export/xlsx/')
+        wb = load_workbook(io.BytesIO(r.content))
+        ws = wb.active
+        headers = [c.value for c in ws[1]]
+        self.assertIn('رقم احتياطي ١', headers)
+        for row in ws.iter_rows(min_row=2):
+            if row[1].value == 'ه٢':
+                row[3].value = '0955000000'
+                row[4].value = '0966000000'
+        buf = io.BytesIO(); wb.save(buf); buf.seek(0); buf.name = 'p.xlsx'
+        resp = self.client.post('/admin-panel/phones/', {'import_phones': '1', 'file': buf})
+        self.assertEqual(resp.status_code, 200)
+        self.s2.refresh_from_db()
+        self.assertEqual(self.s2.phone, '0955000000')
+        self.assertEqual(self.s2.phone_alt1, '0966000000')
+
+    def test_import_does_not_clear_empty_cells(self):
+        import io
+        from openpyxl import load_workbook
+        r = self.client.get('/admin-panel/phones/export/xlsx/')
+        wb = load_workbook(io.BytesIO(r.content))
+        ws = wb.active
+        for row in ws.iter_rows(min_row=2):
+            if row[1].value == 'ه١':
+                row[3].value = None          # فارغ ⇒ لا يُمسح
+                row[4].value = '0955111222'
+        buf = io.BytesIO(); wb.save(buf); buf.seek(0); buf.name = 'p.xlsx'
+        self.client.post('/admin-panel/phones/', {'import_phones': '1', 'file': buf})
+        self.s1.refresh_from_db()
+        self.assertEqual(self.s1.phone, '0944111111')
+        self.assertEqual(self.s1.phone_alt1, '0955111222')
+
+    def test_waiting_and_withdrawn_students_not_exported(self):
+        Student.objects.create(name='ه_منتظر', circle=None, waiting_since=timezone.now())
+        Student.objects.create(name='ه_مسحوب', circle=None, withdrawn_at=timezone.now())
+        body = self.client.get('/admin-panel/phones/export/vcf/').content.decode()
+        self.assertNotIn('ه_منتظر', body)
+        self.assertNotIn('ه_مسحوب', body)
+
+
+class RecitationCircleTagsTests(TestCase):
+    """«الدورات القرآنية»: تاغات صغيرة للحلقات بدل البطاقات الكبيرة فوق الأسماء."""
+
+    def setUp(self):
+        from django.test import Client
+        User = get_user_model()
+        self.user = User.objects.create_superuser('tagsuser', password='pass12345')
+        self.client = Client(); self.client.force_login(self.user)
+        self.c = Circle.objects.create(name='حلقة تاغ')
+        Student.objects.create(name='طالب_تاغ', circle=self.c)
+        cache_utils.invalidate_reference()
+
+    def test_circle_tags_replace_big_cards(self):
+        html = self.client.get('/recitation/').content.decode()
+        self.assertIn('class="circle-tags"', html)
+        self.assertIn('class="ctag', html)
+        self.assertNotIn('class="circle-card', html)
+        self.assertNotIn('class="circles-grid"', html)
