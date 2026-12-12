@@ -15,12 +15,18 @@ from halaqat import cache_utils
 from halaqat import urls as halaqat_urls
 
 
+# مسارات JSON التي تخدم تطبيق الجوال: تردّ 401/403 بصيغة JSON لا بتحويل لشاشة دخول
+# (التطبيق يقرأ رمز الحالة، والتحويل 302 يبدو له استجابة غير مفهومة).
+_API_ROUTE_PREFIXES = ('api/teacher-app/',)
+
 def _app_paths():
     """كل مسارات halaqat/urls.py المسمّاة مع تعويض المعاملات بقيم تجريبية."""
     out = []
     for p in halaqat_urls.urlpatterns:
         name = getattr(p, 'name', None)
         if not name:
+            continue
+        if str(p.pattern).startswith(_API_ROUTE_PREFIXES):
             continue
         route = str(p.pattern)
         route = re.sub(r'<str:[^>]+>', 'xlsx', route)

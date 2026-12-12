@@ -1,6 +1,6 @@
 from django.contrib.auth import views as auth_views
-from django.urls import path
-from . import views
+from django.urls import include, path
+from . import teacher_api, views
 
 urlpatterns = [
     path('', auth_views.LoginView.as_view(template_name='registration/login.html', redirect_authenticated_user=True), name='login'),
@@ -113,4 +113,18 @@ urlpatterns = [
     path('recitation/student/<int:student_id>/add/', views.recitation_add, name='recitation_add'),
     path('recitation/<int:rec_id>/update/', views.recitation_update, name='recitation_update'),
     path('recitation/<int:rec_id>/delete/', views.recitation_delete, name='recitation_delete'),
+
+    # ── واجهة REST للأستاذ (تطبيق مستقل: صفحة الحلقة + إحصاءاته) ──
+    path('api/v1/teacher/', include('halaqat.api.urls')),
+
+    # ── واجهة تطبيق الأساتذة (Flutter) — عقد JSON خاص بالتطبيق ──
+    path('api/teacher-app/login/', teacher_api.login, name='teacher_app_login'),
+    path('api/teacher-app/ping/', teacher_api.ping, name='teacher_app_ping'),
+    path('api/teacher-app/circle/students/', teacher_api.circle_students, name='teacher_app_students'),
+    path('api/teacher-app/circle/attendance/', teacher_api.circle_attendance, name='teacher_app_attendance'),
+    path('api/teacher-app/circle/stats/', teacher_api.circle_stats, name='teacher_app_stats'),
+    path('api/teacher-app/recitations/add/', teacher_api.recitation_add, name='teacher_app_recitation_add'),
+    path('api/teacher-app/recitations/update/', teacher_api.recitation_update, name='teacher_app_recitation_update'),
+    path('api/teacher-app/recitations/delete/', teacher_api.recitation_delete, name='teacher_app_recitation_delete'),
+    path('api/teacher-app/student-recitations/', teacher_api.student_recitations, name='teacher_app_student_recitations'),
 ]

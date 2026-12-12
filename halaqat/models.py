@@ -78,12 +78,15 @@ class Circle(models.Model):
 
     def current_students(self):
         """
-        الطلاب **الموجودون فعلاً في الحلقة الآن**: لا مفصول، لا موقوف في الحاوية.
+        الطلاب **الموجودون فعلاً في الحلقة الآن**: لا مفصول، لا موقوف في الحاوية،
+        ولا من في قائمة الانتظار (المنتظر بلا حلقة أصلاً، وهذا احتياط لسجل قديم
+        يحمل حلقةً مع waiting_since بلا فصل).
 
         هذا هو التعريف الوحيد المعتمد في كل الصفحات والإحصائيات والتصدير — فالفصل لا
         يحذف السجل لكنه يُخرج الطالب من كل عدد ومن كل قائمة ومن كل نسبة.
         """
-        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True)
+        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True,
+                                    waiting_since__isnull=True)
 
     def current_student_count(self):
         return self.current_students().count()
@@ -150,6 +153,12 @@ class Student(models.Model):
     # رقمان احتياطيان لولي الأمر: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب.
     phone_alt1 = models.CharField('رقم احتياطي ١', max_length=20, blank=True, default='')
     phone_alt2 = models.CharField('رقم احتياطي ٢', max_length=20, blank=True, default='')
+    # صفة كل رقم: من هو صاحبه (الأب، الأم، الطالب نفسه، الجد…). حرّة النص لأن العائلات
+    # تختلف، ويُقترح أشهر الصفات في الواجهة. تُعرَض بجانب الرقم في كل صفحة ومراسلة،
+    # وتُصدَّر مع الأرقام إلى Excel حتى لا يضيع معنى الرقم عند النقل بين الأنظمة.
+    phone_label = models.CharField('صفة الرقم الأساسي', max_length=40, blank=True, default='')
+    phone_alt1_label = models.CharField('صفة احتياطي ١', max_length=40, blank=True, default='')
+    phone_alt2_label = models.CharField('صفة احتياطي ٢', max_length=40, blank=True, default='')
     circle = models.ForeignKey(
         Circle, verbose_name='الحلقة',
         # SET_NULL (لا CASCADE): حذف حلقة يجب ألّا يمحو سجلات طلابها — يصبحون «بلا حلقة»
@@ -217,6 +226,41 @@ class Student(models.Model):
             val = (raw or '').strip()
             if val and val not in ('-', '—') and val not in out:
                 out.append(val)
+        return out
+
+    # صفات الأرقام الافتراضية إن تُركت فارغة (يُعرض الرقم بلا صفة بدل «None»)
+    PHONE_LABEL_FALLBACK = ('الطالب', 'الأب', 'الأم')
+
+    def phone_entries(self):
+        """
+        أرقام الطالب مع صفتها وترتيب تجربتها — مصدر واحد لكل صفحة وواجهة.
+
+        يعيد قائمة [{'key', 'label', 'number', 'order'}]، الأرقام غير الفارغة فقط،
+        بلا تكرار (نفس الرقم مرتين يُعرض مرة واحدة بأول صفة ذُكر بها).
+        الصفة الفارغة تُملأ افتراضياً: الأساسي «الطالب»، ثم «الأب»، ثم «الأم».
+        """
+        pairs = (
+            ('primary', 'phone_label', self.phone, self.PHONE_LABEL_FALLBACK[0]),
+            ('alt1', 'phone_alt1_label', self.phone_alt1, self.PHONE_LABEL_FALLBACK[1]),
+            ('alt2', 'phone_alt2_label', self.phone_alt2, self.PHONE_LABEL_FALLBACK[2]),
+        )
+        from .whatsapp_utils import display_phone, wa_number
+        out, seen = [], set()
+        for key, label_field, raw, fallback in pairs:
+            number = (raw or '').strip()
+            if not number or number in ('-', '—') or number in seen:
+                continue
+            seen.add(number)
+            label = (getattr(self, label_field) or '').strip() or fallback
+            wa = wa_number(number)
+            out.append({
+                'key': key,
+                'label': label,
+                'number': number,                      # كما أدخله المستخدم
+                'display': display_phone(number) or number,   # للعرض: 0942123456
+                'wa': wa,                              # للمراسلة: 963942123456
+                'order': len(out) + 1,
+            })
         return out
 
     @property
@@ -380,8 +424,9 @@ class Course(models.Model):
         return self.name
 
     def current_students(self):
-        """الطلاب الموجودون فعلاً في الدورة: لا مفصول، لا موقوف في الحاوية."""
-        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True)
+        """الطلاب الموجودون فعلاً في الدورة: لا مفصول، لا موقوف، لا منتظر."""
+        return self.students.filter(withdrawn_at__isnull=True, parked_at__isnull=True,
+                                    waiting_since__isnull=True)
 
     def current_student_count(self):
         return self.current_students().count()

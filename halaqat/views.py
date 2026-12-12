@@ -2671,6 +2671,10 @@ def _stats_context(request, top_limit=None, paginate=False):
     if age_max is not None:
         age_q['student__birth_date__gt'] = _years_ago(age_max + 1)
 
+    # الأستاذ لا يرى إلا حلقاته حتى في نطاق «كل الحلقات»؛ المدير يرى الكل.
+    # (بدون هذا كان ?scope=all يعرض لحساب الأستاذ طلاب حلقات غيره)
+    visible_ids = None if _tf is None else sorted(_allowed)
+
     def _build_bundle():
         """الحساب الثقيل: مصادر السجلات → إحصائيات الطلاب/الكادر/السبر. يُخزَّن في الكاش لكل مجموعة فلاتر."""
         # ── مصادر البيانات حسب النطاق ──
@@ -2679,6 +2683,10 @@ def _stats_context(request, top_limit=None, paginate=False):
         enrolled = {'student__circle__isnull': False,
                     'student__withdrawn_at__isnull': True,
                     'student__parked_at__isnull': True}
+        if visible_ids is not None:
+            enrolled['student__circle_id__in'] = visible_ids
+        # نطاق سجلات الدورات: لا يشترط وجود حلقة (كالسابق) لكنه يحترم حلقات الأستاذ
+        course_enrolled = {k: v for k, v in enrolled.items() if k != 'student__circle__isnull'}
         att_qs = Attendance.objects.filter(**enrolled, **age_q)
         # السجل بلا حلقة الآن: الحلقة تُقرأ من بطاقة الطالب الحالية دائماً.
         # فأيام الدوام المتوقعة لحلقة = أيام سجّل فيها طلابها الحاليون حضوراً — أينما
@@ -2691,7 +2699,9 @@ def _stats_context(request, top_limit=None, paginate=False):
                                 expected=(circle_days, 'student__circle_id'),
                                 exclusive=True)]
         # أيام الدوام المتوقعة للأستاذ = أيام حضور طلاب حلقته الحالية (هي مقياس دوام الحلقة).
-        staff_sources = [dict(qs=TeacherAttendance.objects.all(), label='@circle__name', prefix='حلقة ',
+        staff_qs = (TeacherAttendance.objects.all() if visible_ids is None
+                    else TeacherAttendance.objects.filter(circle_id__in=visible_ids))
+        staff_sources = [dict(qs=staff_qs, label='@circle__name', prefix='حلقة ',
                               pid='teacher_id', pname='teacher__name',
                               group='circle_id',
                               expected=(circle_days, 'student__circle_id'))]
@@ -2699,9 +2709,9 @@ def _stats_context(request, top_limit=None, paginate=False):
             student_sources[0]['qs'] = att_qs.filter(student__circle=circle)
             staff_sources[0]['qs'] = TeacherAttendance.objects.filter(circle=circle)
         else:
-            student_sources.append(dict(qs=CourseAttendance.objects.filter(**enrolled, **age_q), label='@course__name', prefix='دورة ',
+            student_sources.append(dict(qs=CourseAttendance.objects.filter(**course_enrolled, **age_q), label='@course__name', prefix='دورة ',
                                         pid='student_id', pname='student__name', psub='student__circle__name',
-                                        group='course_id', expected=(CourseAttendance.objects.filter(**enrolled), 'course_id')))
+                                        group='course_id', expected=(CourseAttendance.objects.filter(**course_enrolled), 'course_id')))
             staff_sources.append(dict(qs=CourseTeacherAttendance.objects.all(), label='@course__name', prefix='دورة ',
                                       pid='teacher_id', pname='teacher__name',
                                       group='course_id', expected=(CourseAttendance.objects.all(), 'course_id')))
@@ -2719,7 +2729,9 @@ def _stats_context(request, top_limit=None, paginate=False):
                 sid: {'age': age_from_birth_date(bd, today) if bd else None, 'circle_order': order.get(cid, 9999),
                       'sabr': sabr_counts.get(sid, 0),
                       'joined': timezone.localtime(ja).date() if ja else None}
-                for sid, bd, cid, ja in (Student.objects.in_circles()
+                for sid, bd, cid, ja in (
+                    (Student.objects.in_circles() if visible_ids is None else
+                     Student.objects.in_circles().filter(circle_id__in=visible_ids))
                         .values_list('id', 'birth_date', 'circle_id', 'joined_at'))
             }
 
@@ -2729,15 +2741,20 @@ def _stats_context(request, top_limit=None, paginate=False):
         return {
             'students': students_base,
             'staff': staff_base,
-            'sabr': _sabr_stats(start, end, circle, age_q, circles) if who in ('students', 'both') else None,
-            'has_birth_dates': Student.objects.in_circles()
+            'sabr': _sabr_stats(start, end, circle, age_q,
+                               circles if visible_ids is None
+                               else [c for c in circles if c.id in visible_ids])
+                    if who in ('students', 'both') else None,
+            'has_birth_dates': (Student.objects.in_circles() if visible_ids is None else
+                                Student.objects.in_circles().filter(circle_id__in=visible_ids))
                     .filter(birth_date__isnull=False).exists(),
         }
 
     bundle = cache_utils.stats_cached(
         # v2: الإحصاءات تُحسب للمسنَدين لحلقات فقط وبحلقة الطالب الحالية — مفتاح جديد
         # v3: سجل الحضور بلا حلقة — الأرقام تُحسب بالحلقة الحالية للطالب
-        f'bundle:v3:{start}:{end}:{scope}:{who}:{age_min}:{age_max}:{today}', _build_bundle)
+        f'bundle:v4:{start}:{end}:{scope}:{who}:{age_min}:{age_max}:{today}:{visible_ids}',
+        _build_bundle)
 
     try:
         page = int(g.get('page') or 1)
@@ -3833,7 +3850,7 @@ def recitation_add(request, student_id):
         if partner:
             twin_notes = f'سرد مع {student.name}'[:255]
             twin = Recitation.objects.create(
-                student=partner, circle=partner.circle,
+                student=partner,
                 date=data['date'], kind=data['kind'], grade=data.get('grade', ''),
                 mode=data['mode'], from_page=data['from_page'], to_page=data['to_page'],
                 surah=data.get('surah'),
