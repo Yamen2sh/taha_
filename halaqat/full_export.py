@@ -72,11 +72,14 @@ def build_full_export_workbook():
         return 'في حلقة'
     _write_sheet(
         wb, 'الطلاب',
-        ['المعرّف', 'اسم الطالب', 'الحلقة', 'الحالة', 'رقم الهاتف', 'رقم احتياطي ١',
-         'رقم احتياطي ٢', 'ملاحظات', 'تاريخ الانضمام'],
+        # أعمدة الصفات بجوار أرقامها: الرقم بلا صفته يفقد معناه عند النقل بين الأنظمة
+        ['المعرّف', 'اسم الطالب', 'الحلقة', 'الحالة', 'رقم الهاتف', 'صفة الرقم الأساسي',
+         'رقم احتياطي ١', 'صفة احتياطي ١', 'رقم احتياطي ٢', 'صفة احتياطي ٢',
+         'ملاحظات', 'تاريخ الانضمام'],
         [
             [s.id, s.name, s.circle.name if s.circle else '', _state(s),
-             s.phone, s.phone_alt1, s.phone_alt2, s.notes,
+             s.phone, s.phone_label, s.phone_alt1, s.phone_alt1_label,
+             s.phone_alt2, s.phone_alt2_label, s.notes,
              s.joined_at.strftime('%Y-%m-%d %H:%M') if s.joined_at else '']
             for s in students
         ],

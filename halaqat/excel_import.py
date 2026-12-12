@@ -14,7 +14,9 @@
 أوراق الملف (بنفس أسماء التصدير؛ الأعمدة بعد «…» اختيارية):
   الأساتذة:      م | اسم الأستاذ | رقم الهاتف | المعرّف
   الحلقات:       م | اسم الحلقة | الأستاذ | عدد الطلاب | الوصف | ترتيب العرض | المعرّف | معرّف الأستاذ
-  الطلاب:        م | اسم الطالب | الحلقة | الهاتف | ملاحظات | تاريخ الانضمام | تاريخ الميلاد | المعرّف | معرّف الحلقة
+  الطلاب:        المعرّف | اسم الطالب | الحلقة | الرقم الأساسي | رقم احتياطي ١ | رقم احتياطي ٢ |
+                 ملاحظات | صفة الرقم الأساسي | صفة احتياطي ١ | صفة احتياطي ٢
+                 (وتُقبل أيضاً ورقة التصدير القديمة بترتيب م/الهاتف/تاريخ الانضمام)
   حضور الحلقات:  التاريخ | الحلقة | النوع | الاسم | الحالة | معرّف الشخص | معرّف الحلقة
   الدورات:       م | اسم الدورة | الأساتذة | عدد الطلاب | الوصف | المعرّف | معرّفات الأساتذة | معرّفات الطلاب
   حضور الدورات:  التاريخ | الدورة | النوع | الاسم | الحالة | معرّف الشخص | معرّف الدورة
@@ -46,6 +48,71 @@ def _clean(val):
     return '' if s in ('—', 'None', '') else s
 
 
+LABEL_MAX = 40          # طول "صفة الرقم" في models.Student
+
+# خرائط أسماء الأعمدة ← مواضعها. تُقرأ من صف العناوين إن وُجد، وإلا تُستنتج من الشكل.
+_STUDENT_HEADER_ALIASES = {
+    'xid': ('المعرّف', 'معرف', 'id'),
+    'name': ('اسم الطالب', 'الاسم', 'اسم'),
+    'circle': ('الحلقة', 'حلقة'),
+    'phone': ('الرقم الأساسي', 'رقم الهاتف', 'الهاتف', 'الرقم'),
+    'phone_label': ('صفة الرقم الأساسي', 'صفة الرقم', 'صفة الأساسي'),
+    'phone_alt1': ('رقم احتياطي ١', 'رقم احتياطي 1', 'احتياطي ١', 'احتياطي 1'),
+    'phone_alt1_label': ('صفة احتياطي ١', 'صفة احتياطي 1', 'صفة الرقم الاحتياطي ١'),
+    'phone_alt2': ('رقم احتياطي ٢', 'رقم احتياطي 2', 'احتياطي ٢', 'احتياطي 2'),
+    'phone_alt2_label': ('صفة احتياطي ٢', 'صفة احتياطي 2', 'صفة الرقم الاحتياطي ٢'),
+    'notes': ('ملاحظات', 'ملاحظة'),
+    'joined': ('تاريخ الانضمام', 'الانضمام'),
+    'birth': ('تاريخ الميلاد', 'سنة الميلاد', 'الميلاد'),
+    'circle_xid': ('معرّف الحلقة',),
+}
+
+# الشكل الاحتياطي حين لا تكون العناوين معروفة (لا يخسر أعمدة).
+_STUDENT_DEFAULT_COLUMNS = {
+    'name': 1, 'circle': 2, 'phone': 3,
+    'phone_alt1': 4, 'phone_alt2': 5, 'notes': 6,
+    'phone_label': 7, 'phone_alt1_label': 8, 'phone_alt2_label': 9,
+    'xid': 0, 'circle_xid': None, 'joined': None, 'birth': None,
+}
+
+
+def _norm_header(value):
+    """يطبّع عنوان العمود: بلا مسافات زائدة، وبالأرقام العربية موحَّدة."""
+    text = str(value or '').strip()
+    for ar, en in (('١', '1'), ('٢', '2'), ('٣', '3'), ('٤', '4')):
+        text = text.replace(ar, en)
+    return ' '.join(text.split())
+
+
+def _student_columns(wb):
+    """
+    يحدّد موضع كل عمود في ورقة «الطلاب» من صف العناوين.
+
+    يعتمد على الأسماء لا على الترتيب، فتُقبل ورقة التصدير القديمة وورقة الإكسل
+    اليدوية بالأعمدة العشرة المطلوبة. أي عمود غير معروف يُتجاهل بأمان.
+    """
+    cols = dict(_STUDENT_DEFAULT_COLUMNS)
+    if 'الطلاب' not in wb.sheetnames:
+        return cols
+    header = next(wb['الطلاب'].iter_rows(min_row=1, max_row=1, values_only=True), ())
+    found = {}
+    for index, cell in enumerate(header or ()):
+        text = _norm_header(cell)
+        for key, aliases in _STUDENT_HEADER_ALIASES.items():
+            if key in found:
+                continue
+            if any(text == _norm_header(a) for a in aliases):
+                found[key] = index
+                break
+    # لا نعتمد على العناوين إلا إذا تعرّفنا على الاسم والرقم الأساسي معاً
+    if 'name' in found and 'phone' in found:
+        # نبدأ من فراغ: الترتيب القديم يختلف، فإبقاء مواضع الشكل الجديد يُفسّر
+        # عمود «ملاحظات» القديم رقماً احتياطياً.
+        cols = {key: None for key in _STUDENT_DEFAULT_COLUMNS}
+        cols.update(found)
+    return cols
+
+
 # حدود الأطوال تطابق max_length في models.py. PostgreSQL يرفض ما يزيد عنها بينما SQLite يتسامح،
 # لذلك نقتطع عند القراءة (للإنشاء ولمفاتيح المطابقة معاً) كي لا تُفشل خلية واحدة الاستيراد كله.
 NAME_MAX, PHONE_MAX, TEXT_MAX = 150, 20, 255
@@ -56,6 +123,8 @@ def _name(val):
 
 
 def _cell(row, i):
+    if i is None:                      # عمود غير موجود في هذه الورقة
+        return None
     return row[i] if row is not None and len(row) > i else None
 
 
@@ -229,20 +298,31 @@ def import_workbook(wb, mode='merge'):
             students_by_name.setdefault(s.name, s)
         s_by_x = {}
         added = 0
+        cols = _student_columns(wb)
         for row in sheet('الطلاب'):
-            name = _name(_cell(row, 1))
-            circle = circle_ref(_xid(row, 8), _cell(row, 2), create=True)
+            name = _name(_cell(row, cols['name']))
+            circle = circle_ref(_xid(row, cols['circle_xid']), _cell(row, cols['circle']), create=True)
             if not name or not circle:
                 continue
-            xid = _xid(row, 7)
-            phone, notes = _clean(_cell(row, 3))[:PHONE_MAX], _clean(_cell(row, 4))[:TEXT_MAX]
-            birth = _parse_date(_cell(row, 6))
+            xid = _xid(row, cols['xid'])
+            phone = _clean(_cell(row, cols['phone']))[:PHONE_MAX]
+            notes = _clean(_cell(row, cols['notes']))[:TEXT_MAX]
+            birth = _parse_date(_cell(row, cols['birth']))
             s = existing_match(Student, xid, name=name)
             if s is None and not (replace and xid is not None):
                 s = students.get((name, circle.id))
+            phones = {
+                'phone': phone,
+                'phone_alt1': _clean(_cell(row, cols['phone_alt1']))[:PHONE_MAX],
+                'phone_alt2': _clean(_cell(row, cols['phone_alt2']))[:PHONE_MAX],
+                'phone_label': _clean(_cell(row, cols['phone_label']))[:LABEL_MAX],
+                'phone_alt1_label': _clean(_cell(row, cols['phone_alt1_label']))[:LABEL_MAX],
+                'phone_alt2_label': _clean(_cell(row, cols['phone_alt2_label']))[:LABEL_MAX],
+            }
             if s is None:
-                s = Student.objects.create(name=name, circle=circle, phone=phone, notes=notes, birth_date=birth)
-                joined = _parse_date(_cell(row, 5))
+                s = Student.objects.create(name=name, circle=circle, notes=notes,
+                                           birth_date=birth, **phones)
+                joined = _parse_date(_cell(row, cols['joined']))
                 if joined:
                     Student.objects.filter(pk=s.pk).update(joined_at=datetime.datetime(
                         joined.year, joined.month, joined.day, tzinfo=datetime.timezone.utc))
@@ -250,10 +330,10 @@ def import_workbook(wb, mode='merge'):
                 students_by_name.setdefault(name, s)
                 added += 1
             else:
-                changed = [f for f, v in (('phone', phone), ('notes', notes), ('birth_date', birth))
-                           if v and not getattr(s, f)]
+                values = dict(phones, notes=notes, birth_date=birth)
+                changed = [f for f, v in values.items() if v and not getattr(s, f)]
                 for f in changed:
-                    setattr(s, f, {'phone': phone, 'notes': notes, 'birth_date': birth}[f])
+                    setattr(s, f, values[f])
                 if changed:
                     s.save(update_fields=changed + ['updated_at'])
             if xid is not None:

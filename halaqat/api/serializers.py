@@ -33,10 +33,18 @@ class StudentSerializer(serializers.ModelSerializer):
     circle_name = serializers.CharField(source='circle.name', read_only=True)
     age = serializers.IntegerField(read_only=True)
     birth_year = serializers.IntegerField(read_only=True)
+    # الأرقام بصفاتها وترتيب تجربتها — يُبنى من Student.phone_entries() فلا تتكرر
+    # القاعدة في العميل (ترتيب الاحتياطي، إزالة الفارغ والمكرر، الصفة الافتراضية).
+    phones = serializers.SerializerMethodField()
+
+    def get_phones(self, obj):
+        return obj.phone_entries()
 
     class Meta:
         model = Student
-        fields = ('id', 'name', 'phone', 'phone_alt1', 'phone_alt2', 'notes',
+        fields = ('id', 'name', 'phone', 'phone_label',
+                  'phone_alt1', 'phone_alt1_label',
+                  'phone_alt2', 'phone_alt2_label', 'phones', 'notes',
                   'birth_date', 'birth_year', 'age', 'circle_id', 'circle_name')
 
 

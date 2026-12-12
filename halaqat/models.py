@@ -153,6 +153,12 @@ class Student(models.Model):
     # رقمان احتياطيان لولي الأمر: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب.
     phone_alt1 = models.CharField('رقم احتياطي ١', max_length=20, blank=True, default='')
     phone_alt2 = models.CharField('رقم احتياطي ٢', max_length=20, blank=True, default='')
+    # صفة كل رقم: من هو صاحبه (الأب، الأم، الطالب نفسه، الجد…). حرّة النص لأن العائلات
+    # تختلف، ويُقترح أشهر الصفات في الواجهة. تُعرَض بجانب الرقم في كل صفحة ومراسلة،
+    # وتُصدَّر مع الأرقام إلى Excel حتى لا يضيع معنى الرقم عند النقل بين الأنظمة.
+    phone_label = models.CharField('صفة الرقم الأساسي', max_length=40, blank=True, default='')
+    phone_alt1_label = models.CharField('صفة احتياطي ١', max_length=40, blank=True, default='')
+    phone_alt2_label = models.CharField('صفة احتياطي ٢', max_length=40, blank=True, default='')
     circle = models.ForeignKey(
         Circle, verbose_name='الحلقة',
         # SET_NULL (لا CASCADE): حذف حلقة يجب ألّا يمحو سجلات طلابها — يصبحون «بلا حلقة»
@@ -220,6 +226,32 @@ class Student(models.Model):
             val = (raw or '').strip()
             if val and val not in ('-', '—') and val not in out:
                 out.append(val)
+        return out
+
+    # صفات الأرقام الافتراضية إن تُركت فارغة (يُعرض الرقم بلا صفة بدل «None»)
+    PHONE_LABEL_FALLBACK = ('الطالب', 'الأب', 'الأم')
+
+    def phone_entries(self):
+        """
+        أرقام الطالب مع صفتها وترتيب تجربتها — مصدر واحد لكل صفحة وواجهة.
+
+        يعيد قائمة [{'key', 'label', 'number', 'order'}]، الأرقام غير الفارغة فقط،
+        بلا تكرار (نفس الرقم مرتين يُعرض مرة واحدة بأول صفة ذُكر بها).
+        الصفة الفارغة تُملأ افتراضياً: الأساسي «الطالب»، ثم «الأب»، ثم «الأم».
+        """
+        pairs = (
+            ('primary', 'phone_label', self.phone, self.PHONE_LABEL_FALLBACK[0]),
+            ('alt1', 'phone_alt1_label', self.phone_alt1, self.PHONE_LABEL_FALLBACK[1]),
+            ('alt2', 'phone_alt2_label', self.phone_alt2, self.PHONE_LABEL_FALLBACK[2]),
+        )
+        out, seen = [], set()
+        for key, label_field, raw, fallback in pairs:
+            number = (raw or '').strip()
+            if not number or number in ('-', '—') or number in seen:
+                continue
+            seen.add(number)
+            label = (getattr(self, label_field) or '').strip() or fallback
+            out.append({'key': key, 'label': label, 'number': number, 'order': len(out) + 1})
         return out
 
     @property

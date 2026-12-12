@@ -15,6 +15,14 @@ class TeacherForm(forms.ModelForm):
             # رقمان احتياطيان: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب
             'phone_alt1': forms.TextInput(attrs={'placeholder': 'يُجرَّب إن تعذّر الأول', 'dir': 'ltr'}),
             'phone_alt2': forms.TextInput(attrs={'placeholder': 'ثم هذا إن تعذّر الاثنان', 'dir': 'ltr'}),
+            # صفة الرقم: من هو صاحبه (الأب، الأم، الطالب…) — قائمة مقترحة + كتابة حرّة
+            'phone_label': forms.TextInput(attrs={'list': 'phone-labels',
+                                                  'placeholder': 'الطالب / الأب / الأم'}),
+            'phone_alt1_label': forms.TextInput(attrs={'list': 'phone-labels',
+                                                        'placeholder': 'مثال: الأب'}),
+            'phone_alt2_label': forms.TextInput(attrs={'list': 'phone-labels',
+                                                        'placeholder': 'مثال: الأم'}),
+
         }
 
 
@@ -59,14 +67,19 @@ class StudentForm(forms.ModelForm):
     بلا حلقة، فلا تُسجَّل له سجلات حضور ولا غياب حتى يُسند إلى حلقة."""
     class Meta:
         model = Student
-        fields = ['name', 'circle', 'birth_date', 'phone', 'phone_alt1', 'phone_alt2', 'notes']
+        fields = ['name', 'circle', 'birth_date', 'phone', 'phone_label',
+                  'phone_alt1', 'phone_alt1_label', 'phone_alt2', 'phone_alt2_label', 'notes']
         labels = {
             'name': 'اسم الطالب',
             'circle': 'الحلقة (اتركها فارغة لقائمة الانتظار)',
             'birth_date': 'سنة الميلاد',
             'phone': 'رقم الهاتف',
+            'phone': 'الرقم الأساسي',
+            'phone_label': 'صفة الرقم الأساسي',
             'phone_alt1': 'رقم احتياطي ١',
+            'phone_alt1_label': 'صفة احتياطي ١',
             'phone_alt2': 'رقم احتياطي ٢',
+            'phone_alt2_label': 'صفة احتياطي ٢',
             'notes': 'ملاحظات',
         }
         widgets = {
@@ -81,6 +94,14 @@ class StudentForm(forms.ModelForm):
             # رقمان احتياطيان: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب
             'phone_alt1': forms.TextInput(attrs={'placeholder': 'يُجرَّب إن تعذّر الأول', 'dir': 'ltr'}),
             'phone_alt2': forms.TextInput(attrs={'placeholder': 'ثم هذا إن تعذّر الاثنان', 'dir': 'ltr'}),
+            # صفة الرقم: من هو صاحبه (الأب، الأم، الطالب…) — قائمة مقترحة + كتابة حرّة
+            'phone_label': forms.TextInput(attrs={'list': 'phone-labels',
+                                                  'placeholder': 'الطالب / الأب / الأم'}),
+            'phone_alt1_label': forms.TextInput(attrs={'list': 'phone-labels',
+                                                        'placeholder': 'مثال: الأب'}),
+            'phone_alt2_label': forms.TextInput(attrs={'list': 'phone-labels',
+                                                        'placeholder': 'مثال: الأم'}),
+
             'notes': forms.TextInput(attrs={'placeholder': 'رقم ولي الأمر، ملاحظات... (اختياري)'}),
         }
 

@@ -534,3 +534,97 @@ class SitePartnerRegressionTests(AppBase):
         twins = Recitation.objects.filter(partner__isnull=False)
         self.assertEqual(twins.count(), 2)
         self.assertEqual({t.partner_role for t in twins}, {'reciter', 'listener'})
+
+
+class PhoneLabelsTests(AppBase):
+    """صفات الأرقام: تُعرَض مع الرقم في التطبيق والتصدير، وتُقرأ من الإكسل."""
+
+    def test_phone_entries_carry_labels_in_order(self):
+        self.s1.phone = '0911111111'
+        self.s1.phone_alt1 = '0922222222'
+        self.s1.phone_alt2 = '0933333333'
+        self.s1.phone_label = 'الأب'
+        self.s1.phone_alt1_label = 'الأم'
+        self.s1.phone_alt2_label = 'الجد'
+        self.s1.save()
+        entries = self.s1.phone_entries()
+        self.assertEqual([e['label'] for e in entries], ['الأب', 'الأم', 'الجد'])
+        self.assertEqual([e['order'] for e in entries], [1, 2, 3])
+        self.assertEqual([e['key'] for e in entries], ['primary', 'alt1', 'alt2'])
+
+    def test_blank_labels_fall_back(self):
+        self.s1.phone = '0911111111'
+        self.s1.save()
+        entries = self.s1.phone_entries()
+        self.assertEqual(len(entries), 1)
+        self.assertTrue(entries[0]['label'])      # ليست فارغة
+
+    def test_empty_and_duplicate_numbers_dropped(self):
+        self.s1.phone = self.s1.phone_alt1 = '0955555555'
+        self.s1.phone_alt2 = ''
+        self.s1.save()
+        self.assertEqual(len(self.s1.phone_entries()), 1)
+
+    def test_students_endpoint_exposes_phones_and_notes(self):
+        self.s1.phone = '0911111111'
+        self.s1.phone_label = 'الأب'
+        self.s1.notes = 'ملاحظة_اختبار'
+        self.s1.save()
+        body = self.get_json(STUDENTS, token=self.token_a()).json()
+        row = next(r for r in body['students'] if r['id'] == self.s1.id)
+        self.assertEqual(row['notes'], 'ملاحظة_اختبار')
+        self.assertEqual(row['phones'][0]['label'], 'الأب')
+        self.assertEqual(row['phones'][0]['number'], '0911111111')
+
+    def test_export_sheet_has_label_columns(self):
+        from . import full_export
+        wb = full_export.build_full_export_workbook()
+        header = [c.value for c in wb['الطلاب'][1]]
+        for expected in ('صفة الرقم الأساسي', 'صفة احتياطي ١', 'صفة احتياطي ٢'):
+            self.assertIn(expected, header)
+
+    def test_import_reads_the_ten_columns(self):
+        from openpyxl import Workbook
+        from . import excel_import
+        wb = Workbook()
+        wb.remove(wb.active)
+        ws = wb.create_sheet('الحلقات')
+        ws.append(['م', 'اسم الحلقة', 'الأستاذ', 'عدد الطلاب', 'الوصف', 'ترتيب العرض',
+                   'المعرّف', 'معرّف الأستاذ'])
+        ws.append([1, 'حلقة_استيراد', 'أستاذ_استيراد', 0, '', 1, None, None])
+        ws = wb.create_sheet('الطلاب')
+        ws.append(['المعرّف', 'اسم الطالب', 'الحلقة', 'الرقم الأساسي', 'رقم احتياطي ١',
+                   'رقم احتياطي ٢', 'ملاحظات', 'صفة الرقم الأساسي', 'صفة احتياطي ١',
+                   'صفة احتياطي ٢'])
+        ws.append([501, 'طالب_استيراد', 'حلقة_استيراد', '0911111111', '0922222222',
+                   '0933333333', 'ملاحظة_استيراد', 'الأب', 'الأم', 'الجد'])
+        excel_import.import_workbook(wb)
+        student = Student.objects.get(name='طالب_استيراد')
+        self.assertEqual(student.notes, 'ملاحظة_استيراد')
+        self.assertEqual(student.phone, '0911111111')
+        self.assertEqual(student.phone_label, 'الأب')
+        self.assertEqual(student.phone_alt2_label, 'الجد')
+        self.assertEqual([e['label'] for e in student.phone_entries()],
+                         ['الأب', 'الأم', 'الجد'])
+
+    def test_import_still_accepts_old_export_layout(self):
+        """ورقة التصدير القديمة: عمود «ملاحظات» ليس رقماً احتياطياً."""
+        from openpyxl import Workbook
+        from . import excel_import
+        wb = Workbook()
+        wb.remove(wb.active)
+        ws = wb.create_sheet('الحلقات')
+        ws.append(['م', 'اسم الحلقة', 'الأستاذ', 'عدد الطلاب', 'الوصف', 'ترتيب العرض',
+                   'المعرّف', 'معرّف الأستاذ'])
+        ws.append([1, 'حلقة_قديمة٢', 'أستاذ_قديم٢', 0, '', 1, None, None])
+        ws = wb.create_sheet('الطلاب')
+        ws.append(['م', 'اسم الطالب', 'الحلقة', 'الهاتف', 'ملاحظات', 'تاريخ الانضمام',
+                   'تاريخ الميلاد', 'المعرّف', 'معرّف الحلقة'])
+        ws.append([1, 'طالب_قديم٢', 'حلقة_قديمة٢', '0955555555', 'ملاحظة_قديمة',
+                   None, None, None, None])
+        excel_import.import_workbook(wb)
+        student = Student.objects.get(name='طالب_قديم٢')
+        self.assertEqual(student.notes, 'ملاحظة_قديمة')
+        self.assertEqual(student.phone, '0955555555')
+        self.assertEqual(len(student.phone_entries()), 1)
+        self.assertEqual(student.phone_entries()[0]['number'], '0955555555')

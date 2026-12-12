@@ -439,6 +439,9 @@ def circle_students(request, auth):
         'students': [{
             'id': s.id,
             'name': s.name,
+            'notes': s.notes,
+            # الأرقام بصفاتها: [{'order','label','number','key'}] جاهزة للعرض والمراسلة
+            'phones': s.phone_entries(),
             'status': statuses.get(s.id),
             'history': histories.get(s.id) or {'cells': [], 'rate': None},
             'historyRate': (histories.get(s.id) or {}).get('rate'),
