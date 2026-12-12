@@ -15,6 +15,14 @@
     · {% if last_sabr %}آخر سبر: {{ last_sabr.date|date:"Y-m-d" }}{% else %}لا يوجد سبر مسجّل{% endif %}
     {% if student.notes %} · ملاحظات: {{ student.notes }}{% endif %}
   </div>
+  {# أرقام التواصل بصفاتها وأزرار المراسلة — صفته تُكتب بجانب الرقم #}
+  {% if student.phone_entries %}
+  <div class="ph-card" style="margin-top:10px">
+    <div class="ph-name" style="font-size:13px">📇 أرقام التواصل</div>
+    {% include 'halaqat/_phone_rows.html' with entries=student.phone_entries only %}
+    {% if student.notes %}<div class="ph-note">📝 {{ student.notes }}</div>{% endif %}
+  </div>
+  {% endif %}
 </div>
 
 <div class="stats-row" style="grid-template-columns: repeat(2,1fr);">

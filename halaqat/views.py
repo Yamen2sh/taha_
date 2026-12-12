@@ -4496,6 +4496,8 @@ def phones_page(request):
     rows = [{
         'student': s,
         'phones': s.phones(),
+        # الأرقام بصفاتها وصيغة واتساب الجاهزة — نفس مصدر التطبيق والـAPI
+        'entries': s.phone_entries(),
         'count': len(s.phones()),
     } for s in students]
 

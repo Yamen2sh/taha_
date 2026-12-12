@@ -65,6 +65,11 @@
       {% if w.birth_date %}سنة الميلاد: <b>{{ w.birth_date|date:'Y' }}</b><br>{% endif %}
       {% if w.notes %}ملاحظات: {{ w.notes }}<br>{% endif %}
       بلا حلقة — <b>لا سجلات حضور أو غياب</b>
+      {% if w.student.phone_entries %}
+      <div style="margin-top:6px">
+        {% include 'halaqat/_phone_rows.html' with entries=w.student.phone_entries only %}
+      </div>
+      {% endif %}
     </div>
     <div class="wd-acts">
       <select data-circle-select aria-label="إسناد إلى حلقة">
