@@ -244,6 +244,7 @@ class Student(models.Model):
             ('alt1', 'phone_alt1_label', self.phone_alt1, self.PHONE_LABEL_FALLBACK[1]),
             ('alt2', 'phone_alt2_label', self.phone_alt2, self.PHONE_LABEL_FALLBACK[2]),
         )
+        from .whatsapp_utils import display_phone, wa_number
         out, seen = [], set()
         for key, label_field, raw, fallback in pairs:
             number = (raw or '').strip()
@@ -251,7 +252,15 @@ class Student(models.Model):
                 continue
             seen.add(number)
             label = (getattr(self, label_field) or '').strip() or fallback
-            out.append({'key': key, 'label': label, 'number': number, 'order': len(out) + 1})
+            wa = wa_number(number)
+            out.append({
+                'key': key,
+                'label': label,
+                'number': number,                      # كما أدخله المستخدم
+                'display': display_phone(number) or number,   # للعرض: 0942123456
+                'wa': wa,                              # للمراسلة: 963942123456
+                'order': len(out) + 1,
+            })
         return out
 
     @property

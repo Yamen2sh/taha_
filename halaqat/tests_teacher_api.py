@@ -628,3 +628,53 @@ class PhoneLabelsTests(AppBase):
         self.assertEqual(student.phone, '0955555555')
         self.assertEqual(len(student.phone_entries()), 1)
         self.assertEqual(student.phone_entries()[0]['number'], '0955555555')
+
+
+class PhoneNormalizationTests(TestCase):
+    """
+    كل أشكال إدخال الرقم تُطبَّع إلى صيغة دولية واحدة (9639xxxxxxxx).
+    المستخدم يُدخل الأرقام بمفتاح الدولة، وكثيراً ما تُدخَل محلية — والنتيجة
+    يجب أن تكون رابط واتساب صحيحاً في الحالتين.
+    """
+
+    CASES = [
+        ('0942123456', '963942123456'),
+        ('942123456', '963942123456'),
+        ('963942123456', '963942123456'),
+        ('+963942123456', '963942123456'),
+        ('00963942123456', '963942123456'),
+        ('00963 942 123 456', '963942123456'),
+        ('+963 942 123 456', '963942123456'),
+        ('0 942 123 456', '963942123456'),
+        ('9630942123456', '963942123456'),      # صفر زائد بعد المفتاح
+    ]
+
+    def test_all_input_shapes_normalize(self):
+        from .whatsapp_utils import wa_number
+        for given, expected in self.CASES:
+            self.assertEqual(wa_number(given), expected, f'{given} → {wa_number(given)}')
+
+    def test_invalid_numbers_rejected(self):
+        from .whatsapp_utils import wa_number
+        for bad in ('', None, 'abc', '94212345', '9421234567'):
+            self.assertEqual(wa_number(bad), '', f'{bad!r} → {wa_number(bad)!r}')
+
+    def test_chat_id_uses_country_code(self):
+        from .whatsapp_utils import normalize_chat_id
+        self.assertEqual(normalize_chat_id('0942123456'), '963942123456@c.us')
+
+    def test_display_is_local_form(self):
+        from .whatsapp_utils import display_phone
+        self.assertEqual(display_phone('963942123456'), '0942123456')
+        self.assertEqual(display_phone('0942123456'), '0942123456')
+
+    def test_phone_entries_expose_wa_and_display(self):
+        student = Student(name='طالب_تطبيع', phone='0942123456',
+                          phone_alt1='+963 942 123 456', phone_alt2='abc')
+        entries = student.phone_entries()
+        # الرقم غير الصالح يبقى معروضاً لكن بلا مراسلة
+        self.assertEqual(entries[0]['wa'], '963942123456')
+        self.assertEqual(entries[0]['display'], '0942123456')
+        self.assertEqual(entries[1]['wa'], '963942123456')
+        self.assertEqual(entries[2]['wa'], '')
+        self.assertTrue(all(e['wa'] == '963942123456' for e in entries[:2]))

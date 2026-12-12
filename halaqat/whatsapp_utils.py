@@ -10,24 +10,61 @@ def _is_configured():
     return bool(getattr(settings, 'WAHA_RENDER_URL', '') and getattr(settings, 'WAHA_API_KEY', ''))
 
 
-def normalize_chat_id(phone):
-    """Normalize a phone number to a WAHA WhatsApp chatId format.
+COUNTRY_CODE = '963'          # سوريا — الأرقام تُدخَل غالباً محلية (09xxxxxxxx)
 
-    Expected input examples: +963942123456, 0942123456, 942123456
-    Output: 963942123456@c.us
+
+def wa_number(phone):
+    """
+    الرقم بصيغة دولية بلا رموز، جاهزاً لـ wa.me — بصيغة واحدة لكل النظام.
+
+    يقبل كل ما يُكتب عملياً:
+      0942123456 · 942123456 · 963942123456 · +963942123456
+      · 00963942123456 · 00963 942 123 456
+    ويُرجع '' حين لا يمكن استنتاج رقم سوري صالح.
+
+    المصدر الوحيد لهذه القاعدة: يستخدمه إرسال واتساب في الموقع، وعرض الأرقام
+    في واجهة التطبيق، ورابط المراسلة في التطبيق — فلا يختلف رقم بين مكانين.
     """
     if not phone:
         return ''
-    digits = ''.join(ch for ch in phone if ch.isdigit())
+    digits = ''.join(ch for ch in str(phone) if ch.isdigit())
+    if not digits:
+        return ''
+    # 00963… أو 00…
+    if digits.startswith('00'):
+        digits = digits[2:]
+    # بادئة محلية: 0942… → 942…
     if digits.startswith('0'):
         digits = digits[1:]
-    if digits.startswith('963'):
-        digits = digits
-    elif digits.startswith('9'):
-        digits = f'963{digits}'
-    else:
+    # 9630942123456 (صفر زائد بعد مفتاح الدولة) → 963942123456
+    if digits.startswith(COUNTRY_CODE):
+        rest = digits[len(COUNTRY_CODE):].lstrip('0')
+        if len(rest) == 9:                       # رقم سوري صحيح بعد المفتاح
+            return COUNTRY_CODE + rest
+        if len(digits) >= 12:                    # مفتاح دولة آخر بصيغة كاملة
+            return digits
         return ''
-    return f'{digits}@c.us'
+    # رقم محلي بلا صفر ولا مفتاح دولة: 942123456 (٩ أرقام بالضبط)
+    if digits.startswith('9') and len(digits) == 9:
+        return COUNTRY_CODE + digits
+    # أرقام أجنبية بصيغة دولية كاملة تُترك كما هي (لا نُلبسها 963)
+    if len(digits) >= 11:
+        return digits
+    return ''
+
+
+def normalize_chat_id(phone):
+    """يحوّل الرقم إلى صيغة WAHA chatId. مدعوم بأشكال الإدخال كافة عبر `wa_number`."""
+    number = wa_number(phone)
+    return f'{number}@c.us' if number else ''
+
+
+def display_phone(phone):
+    """صيغة العرض المحلية المألوفة: 963942123456 → 0942123456."""
+    number = wa_number(phone)
+    if number.startswith(COUNTRY_CODE) and len(number) == 12:
+        return '0' + number[len(COUNTRY_CODE):]
+    return number
 
 
 def send_whatsapp_text(chat_id, text):
