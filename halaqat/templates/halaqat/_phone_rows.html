@@ -1,0 +1,22 @@
+{% comment %}
+صفوف أرقام الطالب مع صفاتها وأزرار المراسلة — مكوّن واحد لكل صفحات الموقع.
+
+الاستخدام:
+  {% include 'halaqat/_phone_rows.html' with entries=student.phone_entries only %}
+
+لماذا مكوّن؟ لأن الأرقام كانت تُعرض في ثلاثة أماكن بصيغ مختلفة، فيظهر الرقم في
+صفحة بلا صفته وفي أخرى بلا زر — والأستاذ يحتاج الصفة والزر في كل مكان.
+{% endcomment %}
+{% for p in entries %}
+<div class="ph-row">
+  <span class="ph-lab">{{ p.label }}</span>
+  <span class="ph-val">{{ p.display }}</span>
+  {% if p.wa %}
+  <a class="ph-act wa" title="مراسلة {{ p.label }} على واتساب"
+     href="https://wa.me/{{ p.wa }}" target="_blank" rel="noopener">💬</a>
+  <a class="ph-act tel" title="اتصال بـ{{ p.label }}" href="tel:+{{ p.wa }}">📞</a>
+  {% else %}
+  <span class="ph-act off" title="رقم غير صالح للمراسلة">💬</span>
+  {% endif %}
+</div>
+{% endfor %}
