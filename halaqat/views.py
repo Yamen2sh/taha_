@@ -1530,8 +1530,9 @@ def send_all_data_telegram(request):
     ws_students = wb.create_sheet('الطلاب')
     _style_sheet(ws_students,
                  ['م', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'رقم احتياطي ١', 'رقم احتياطي ٢',
-                  'ملاحظات', 'تاريخ الانضمام', 'سنة الميلاد', 'المعرّف', 'معرّف الحلقة'],
-                 [5, 30, 28, 18, 16, 16, 32, 15, 15, 9, 11])
+                  'ملاحظات', 'تاريخ الانضمام', 'سنة الميلاد', 'المعرّف', 'معرّف الحلقة',
+                  'صفة الرقم الأساسي', 'صفة احتياطي ١', 'صفة احتياطي ٢'],
+                 [5, 30, 28, 18, 16, 16, 32, 15, 15, 9, 11, 22, 22, 22])
     # ورقة الطلاب: الموجودون فعلاً فقط (المفصولون خارج كل عدد وقائمة)
     for i, s in enumerate(
         Student.objects.in_circles().select_related('circle')
@@ -1541,7 +1542,7 @@ def send_all_data_telegram(request):
                             s.phone or '—', s.phone_alt1 or '—', s.phone_alt2 or '—', s.notes or '—',
                             timezone.localtime(s.joined_at).date().isoformat(),
                             s.birth_date.year if s.birth_date else '—',
-                            s.id, s.circle_id])
+                            s.id, s.circle_id, s.phone_label, s.phone_alt1_label, s.phone_alt2_label])
 
     # ── ورقة 4: سجل حضور الحلقات ─────────────────────────────
     ws_att = wb.create_sheet('حضور الحلقات')
@@ -1606,7 +1607,7 @@ def send_all_data_telegram(request):
                        quran.SURAH_NAME.get(r.from_surah, ''), r.from_ayah,
                        quran.SURAH_NAME.get(r.to_surah, ''), r.to_ayah,
                        r.get_grade_display() if r.grade else '', r.notes or '',
-                       r.student_id, r.circle_id, r.from_surah, r.to_surah,
+                       r.student_id, r.student.circle_id, r.from_surah, r.to_surah,
                        r.from_page, r.to_page, quran.SURAH_NAME.get(r.surah, '') if r.surah else '',
                        r.get_mode_display()])
 
@@ -4486,6 +4487,17 @@ def _phone_targets(request):
     return qs.order_by('circle__display_order', 'circle__name', 'name'), circle
 
 
+# ترتيب أعمدة ملف أرقام الطلاب؛ الأعمدة السبعة الأولى توافق الملفات القديمة.
+PHONE_XLSX_HEADERS = (
+    'المعرّف', 'اسم الطالب', 'الحلقة', 'الرقم الأساسي', 'رقم احتياطي ١',
+    'رقم احتياطي ٢', 'ملاحظات', 'صفة الرقم الأساسي', 'صفة احتياطي ١', 'صفة احتياطي ٢',
+)
+PHONE_XLSX_FIELDS = (
+    ('phone', 20), ('phone_alt1', 20), ('phone_alt2', 20), ('notes', 255),
+    ('phone_label', 40), ('phone_alt1_label', 40), ('phone_alt2_label', 40),
+)
+
+
 @login_required
 def phones_page(request):
     """صفحة «أرقام الطلاب»: تصدير جهات اتصال (vCard/CSV) واستيراد/تصدير Excel لتعديل الأرقام جملةً."""
@@ -4493,14 +4505,6 @@ def phones_page(request):
     students = (Student.objects.in_circles().select_related('circle')
                 .filter(circle_id__in=[c['id'] for c in circles] or [-1])
                 .order_by('circle__display_order', 'circle__name', 'name'))
-    rows = [{
-        'student': s,
-        'phones': s.phones(),
-        # الأرقام بصفاتها وصيغة واتساب الجاهزة — نفس مصدر التطبيق والـAPI
-        'entries': s.phone_entries(),
-        'count': len(s.phones()),
-    } for s in students]
-
     import_count = 0
     import_report = []
     if request.method == 'POST' and 'import_phones' in request.POST:
@@ -4509,13 +4513,21 @@ def phones_page(request):
             messages.error(request, 'اختر ملف Excel أولاً.')
         else:
             try:
-                import_report, import_count = _import_phones_xlsx(upload)
+                import_report, import_count = _import_phones_xlsx(upload, [c['id'] for c in circles])
                 messages.success(request, f'تم تحديث أرقام {import_count} طالباً.')
                 _log_admin_action(request, f'📥 استيراد أرقام الطلاب: {import_count} طالب')
             except Exception as exc:                     # noqa: BLE001 — رسالة واضحة للمستخدم
                 messages.error(request, f'تعذّر قراءة الملف: {exc}')
         cache_utils.invalidate_reference()
         cache_utils.invalidate_stats()
+
+    rows = [{
+        'student': s,
+        'phones': s.phones(),
+        # الأرقام بصفاتها وصيغة واتساب الجاهزة — نفس مصدر التطبيق والـAPI
+        'entries': s.phone_entries(),
+        'count': len(s.phones()),
+    } for s in students]
 
     return render(request, 'halaqat/phones.html', {
         'active_nav': 'phones',
@@ -4530,63 +4542,86 @@ def phones_page(request):
     })
 
 
-def _import_phones_xlsx(upload):
+@transaction.atomic
+def _import_phones_xlsx(upload, allowed_circle_ids):
     """
     استيراد أرقام الطلاب من ملف Excel.
 
     الأعمدة المقروءة (بالترتيب): المعرّف | اسم الطالب | الحلقة | الرقم الأساسي |
-    رقم احتياطي ١ | رقم احتياطي ٢ | ملاحظات.
-    المطابقة: بالمعرّف إن وُجد، وإلا (بالاسم + الحلقة)، وإلا بالاسم وحده إن كان فريداً.
-    يُحدَّث الرقم فقط إن كانت الخليّة **غير فارغة** — فالمسح المتعمّد يُكتب «-».
+    رقم احتياطي ١ | رقم احتياطي ٢ | ملاحظات | صفات الأرقام الثلاثة.
+    تُقرأ الأعمدة من العناوين. المعرّف المقدّم يجب أن يطابق الاسم والحلقة إن وُجدا؛
+    وإلا تتم المطابقة بالاسم والحلقة أو بالاسم الفريد إذا غاب المعرّف.
+    تُحدَّث الأرقام والصفات والملاحظات من الخلايا غير الفارغة فقط؛ للمسح اكتب «-».
     """
+    from decimal import Decimal, InvalidOperation
     from openpyxl import load_workbook
+    from .excel_import import student_columns_from_header
     wb = load_workbook(upload, read_only=True, data_only=True)
-    ws = wb[wb.sheetnames[0]]
+    sheet_name = next((name for name in ('أرقام الطلاب', 'الطلاب') if name in wb.sheetnames), wb.sheetnames[0])
+    ws = wb[sheet_name]
+    header = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())
+    cols = student_columns_from_header(header)
+    if cols is None:
+        wb.close()
+        raise ValueError('لم يُعثر على عنواني اسم الطالب والرقم الأساسي في الملف.')
 
     def cell(row, i):
-        v = row[i] if i < len(row) else None
+        v = row[i] if i is not None and i < len(row) else None
         return '' if v is None else str(v).strip()
 
-    def clean_phone(v):
+    def clean_cell(v):
         v = (v or '').strip()
-        return '' if v in ('—', '–', '') else v[:20]
+        return '' if v in ('—', '–', '') else v
 
-    by_id = {s.id: s for s in Student.objects.all()}
+    # لا يُسمح للملف بتعديل طلاب خارج حلقات المستخدم المعروضة في الصفحة.
+    targets = list(Student.objects.in_circles().filter(
+        circle_id__in=allowed_circle_ids).select_related('circle'))
+    by_id = {s.id: s for s in targets}
     by_name = {}
-    for s in Student.objects.all():
+    for s in targets:
         by_name.setdefault(s.name, []).append(s)
 
     updated, skipped, not_found = 0, 0, []
     report = []
     rows = list(ws.iter_rows(values_only=True))
     for n, row in enumerate(rows[1:], start=2):
-        if not any(cell(row, i) for i in range(min(6, len(row)))):
+        if not any(v is not None and str(v).strip() for v in row):
             continue
-        sid_raw, name, circle_name = cell(row, 0), cell(row, 1), cell(row, 2)
-        phones = [clean_phone(cell(row, i)) for i in (3, 4, 5)]
+        sid_raw, name, circle_name = (cell(row, cols[key]) for key in ('xid', 'name', 'circle'))
 
         student = None
         if sid_raw:
             try:
-                student = by_id.get(int(float(sid_raw)))
-            except ValueError:
-                student = None
-        if student is None and name:
+                sid_num = Decimal(sid_raw)
+                sid = int(sid_num) if sid_num.is_finite() and sid_num == sid_num.to_integral_value() else None
+                student = by_id.get(sid)
+            except (InvalidOperation, ValueError, OverflowError):
+                pass
+            # لا نبحث بالاسم عندما يُقدَّم معرّف خاطئ؛ قد يكون اسماً مكرّراً.
+            if student is None or (name and student.name != name) or (
+                    circle_name and student.circle.name != circle_name):
+                not_found.append(f'سطر {n}: المعرّف والاسم أو الحلقة غير متطابقين: «{name or sid_raw}»')
+                continue
+        elif name:
             cands = by_name.get(name, [])
             if circle_name:
-                cands = [s for s in cands if (s.circle.name if s.circle_id else '') == circle_name]
+                cands = [s for s in cands if s.circle.name == circle_name]
             if len(cands) == 1:
                 student = cands[0]
-            elif len(cands) > 1 and not circle_name:
-                not_found.append(f'سطر {n}: «{name}» مكرر — حدّد الحلقة')
+            elif len(cands) > 1:
+                not_found.append(f'سطر {n}: «{name}» غير فريد — حدّد المعرّف')
                 continue
         if student is None:
             not_found.append(f'سطر {n}: «{name or sid_raw}»')
             continue
 
         fields = []
-        for field, value in zip(('phone', 'phone_alt1', 'phone_alt2'), phones):
-            if value and value != getattr(student, field):
+        for field, max_length in PHONE_XLSX_FIELDS:
+            raw = clean_cell(cell(row, cols[field]))
+            if not raw:  # الفارغ لا يغيّر القيمة السابقة
+                continue
+            value = '' if raw == '-' else raw[:max_length]
+            if value != getattr(student, field):
                 setattr(student, field, value)
                 fields.append(field)
         if fields:
@@ -4641,9 +4676,7 @@ def phones_export(request, fmt):
         ws = wb.active
         ws.title = 'أرقام الطلاب'
         ws.sheet_view.rightToLeft = True
-        headers = ['المعرّف', 'اسم الطالب', 'الحلقة', 'الرقم الأساسي', 'رقم احتياطي ١',
-                   'رقم احتياطي ٢', 'ملاحظات']
-        ws.append(headers)
+        ws.append(PHONE_XLSX_HEADERS)
         fill = PatternFill('solid', fgColor='EDE3D2')
         for c in ws[1]:
             c.font = Font(bold=True)
@@ -4651,8 +4684,9 @@ def phones_export(request, fmt):
             c.alignment = Alignment(horizontal='center')
         for s in students:
             ws.append([s.id, s.name, s.circle.name if s.circle_id else 'بلا حلقة',
-                       s.phone, s.phone_alt1, s.phone_alt2, s.notes])
-        for col, width in zip('ABCDEFG', (10, 30, 24, 20, 18, 18, 26)):
+                       s.phone, s.phone_alt1, s.phone_alt2, s.notes,
+                       s.phone_label, s.phone_alt1_label, s.phone_alt2_label])
+        for col, width in zip('ABCDEFGHIJ', (10, 30, 24, 20, 18, 18, 26, 22, 22, 22)):
             ws.column_dimensions[col].width = width
         ws.freeze_panes = 'A2'
         buf = io.BytesIO()
@@ -4676,14 +4710,12 @@ def phones_template(request):
     ws = wb.active
     ws.title = 'أرقام الطلاب'
     ws.sheet_view.rightToLeft = True
-    ws.append(['المعرّف', 'اسم الطالب', 'الحلقة', 'الرقم الأساسي', 'رقم احتياطي ١',
-               'رقم احتياطي ٢', 'ملاحظات'])
+    ws.append(PHONE_XLSX_HEADERS)
     for c in ws[1]:
         c.font = Font(bold=True)
         c.fill = PatternFill('solid', fgColor='EDE3D2')
         c.alignment = Alignment(horizontal='center')
-    ws.append(['(لا تعدّل هذا العمود)', 'اسم الطالب', 'اسم الحلقة', '0944…', 'اختياري', 'اختياري', ''])
-    for col, width in zip('ABCDEFG', (22, 30, 24, 20, 18, 18, 26)):
+    for col, width in zip('ABCDEFGHIJ', (22, 30, 24, 20, 18, 18, 26, 22, 22, 22)):
         ws.column_dimensions[col].width = width
     buf = io.BytesIO()
     wb.save(buf)

@@ -18,7 +18,7 @@
   {# أرقام التواصل بصفاتها وأزرار المراسلة — صفته تُكتب بجانب الرقم #}
   {% if student.phone_entries %}
   <div class="ph-card" style="margin-top:10px">
-    <div class="ph-name" style="font-size:13px">📇 أرقام التواصل</div>
+    <div class="ph-name" style="font-size:13px">📇 أرقام التواصل · <a href="{% url 'edit_student' student.id %}">تعديل الأرقام وصفاتها</a></div>
     {% include 'halaqat/_phone_rows.html' with entries=student.phone_entries only %}
     {% if student.notes %}<div class="ph-note">📝 {{ student.notes }}</div>{% endif %}
   </div>

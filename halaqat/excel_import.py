@@ -84,32 +84,30 @@ def _norm_header(value):
     return ' '.join(text.split())
 
 
-def _student_columns(wb):
-    """
-    يحدّد موضع كل عمود في ورقة «الطلاب» من صف العناوين.
-
-    يعتمد على الأسماء لا على الترتيب، فتُقبل ورقة التصدير القديمة وورقة الإكسل
-    اليدوية بالأعمدة العشرة المطلوبة. أي عمود غير معروف يُتجاهل بأمان.
-    """
-    cols = dict(_STUDENT_DEFAULT_COLUMNS)
-    if 'الطلاب' not in wb.sheetnames:
-        return cols
-    header = next(wb['الطلاب'].iter_rows(min_row=1, max_row=1, values_only=True), ())
+def student_columns_from_header(header):
+    """مواضع أعمدة الطلاب من العناوين، أو None إن لم يُعرف الاسم والرقم الأساسي."""
     found = {}
     for index, cell in enumerate(header or ()):
         text = _norm_header(cell)
         for key, aliases in _STUDENT_HEADER_ALIASES.items():
-            if key in found:
-                continue
-            if any(text == _norm_header(a) for a in aliases):
+            if key not in found and any(text == _norm_header(a) for a in aliases):
                 found[key] = index
                 break
-    # لا نعتمد على العناوين إلا إذا تعرّفنا على الاسم والرقم الأساسي معاً
-    if 'name' in found and 'phone' in found:
-        # نبدأ من فراغ: الترتيب القديم يختلف، فإبقاء مواضع الشكل الجديد يُفسّر
-        # عمود «ملاحظات» القديم رقماً احتياطياً.
-        cols = {key: None for key in _STUDENT_DEFAULT_COLUMNS}
-        cols.update(found)
+    if 'name' not in found or 'phone' not in found:
+        return None
+    cols = {key: None for key in _STUDENT_DEFAULT_COLUMNS}
+    cols.update(found)
+    return cols
+
+
+def _student_columns(wb):
+    """يقرأ أسماء أعمدة ورقة الطلاب ويدعم العناوين القديمة دون تخمين مواضعها."""
+    if 'الطلاب' not in wb.sheetnames:
+        return dict(_STUDENT_DEFAULT_COLUMNS)
+    header = next(wb['الطلاب'].iter_rows(min_row=1, max_row=1, values_only=True), ())
+    cols = student_columns_from_header(header)
+    if cols is None:
+        raise ValueError("ورقة الطلاب يجب أن تحتوي على عنوانَي اسم الطالب ورقم الهاتف.")
     return cols
 
 

@@ -228,37 +228,30 @@ class Student(models.Model):
                 out.append(val)
         return out
 
-    # صفات الأرقام الافتراضية إن تُركت فارغة (يُعرض الرقم بلا صفة بدل «None»)
-    PHONE_LABEL_FALLBACK = ('الطالب', 'الأب', 'الأم')
-
     def phone_entries(self):
-        """
-        أرقام الطالب مع صفتها وترتيب تجربتها — مصدر واحد لكل صفحة وواجهة.
+        """أرقام الطالب مع صفاتها المدخلة، بلا افتراض صفة لأي رقم.
 
-        يعيد قائمة [{'key', 'label', 'number', 'order'}]، الأرقام غير الفارغة فقط،
-        بلا تكرار (نفس الرقم مرتين يُعرض مرة واحدة بأول صفة ذُكر بها).
-        الصفة الفارغة تُملأ افتراضياً: الأساسي «الطالب»، ثم «الأب»، ثم «الأم».
+        كل خانة غير فارغة تُعرض مستقلة، حتى إن تكرر الرقم، لأن لكل خانة
+        صفتها التي أدخلها المستخدم. الترتيب الأساسي ثم الاحتياطيان.
         """
         pairs = (
-            ('primary', 'phone_label', self.phone, self.PHONE_LABEL_FALLBACK[0]),
-            ('alt1', 'phone_alt1_label', self.phone_alt1, self.PHONE_LABEL_FALLBACK[1]),
-            ('alt2', 'phone_alt2_label', self.phone_alt2, self.PHONE_LABEL_FALLBACK[2]),
+            ('primary', 'phone_label', self.phone),
+            ('alt1', 'phone_alt1_label', self.phone_alt1),
+            ('alt2', 'phone_alt2_label', self.phone_alt2),
         )
         from .whatsapp_utils import display_phone, wa_number
-        out, seen = [], set()
-        for key, label_field, raw, fallback in pairs:
+        out = []
+        for key, label_field, raw in pairs:
             number = (raw or '').strip()
-            if not number or number in ('-', '—') or number in seen:
+            if not number or number in ('-', '—'):
                 continue
-            seen.add(number)
-            label = (getattr(self, label_field) or '').strip() or fallback
-            wa = wa_number(number)
+            label = (getattr(self, label_field) or '').strip()
             out.append({
                 'key': key,
                 'label': label,
-                'number': number,                      # كما أدخله المستخدم
-                'display': display_phone(number) or number,   # للعرض: 0942123456
-                'wa': wa,                              # للمراسلة: 963942123456
+                'number': number,
+                'display': display_phone(number) or number,
+                'wa': wa_number(number),
                 'order': len(out) + 1,
             })
         return out

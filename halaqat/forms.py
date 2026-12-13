@@ -12,16 +12,6 @@ class TeacherForm(forms.ModelForm):
         widgets = {
             'name': forms.TextInput(attrs={'placeholder': 'اسم الأستاذ الجديد'}),
             'phone': forms.TextInput(attrs={'placeholder': 'رقم الهاتف (اختياري)', 'dir': 'ltr'}),
-            # رقمان احتياطيان: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب
-            'phone_alt1': forms.TextInput(attrs={'placeholder': 'يُجرَّب إن تعذّر الأول', 'dir': 'ltr'}),
-            'phone_alt2': forms.TextInput(attrs={'placeholder': 'ثم هذا إن تعذّر الاثنان', 'dir': 'ltr'}),
-            # صفة الرقم: من هو صاحبه (الأب، الأم، الطالب…) — قائمة مقترحة + كتابة حرّة
-            'phone_label': forms.TextInput(attrs={'list': 'phone-labels',
-                                                  'placeholder': 'الطالب / الأب / الأم'}),
-            'phone_alt1_label': forms.TextInput(attrs={'list': 'phone-labels',
-                                                        'placeholder': 'مثال: الأب'}),
-            'phone_alt2_label': forms.TextInput(attrs={'list': 'phone-labels',
-                                                        'placeholder': 'مثال: الأم'}),
 
         }
 
@@ -73,7 +63,6 @@ class StudentForm(forms.ModelForm):
             'name': 'اسم الطالب',
             'circle': 'الحلقة (اتركها فارغة لقائمة الانتظار)',
             'birth_date': 'سنة الميلاد',
-            'phone': 'رقم الهاتف',
             'phone': 'الرقم الأساسي',
             'phone_label': 'صفة الرقم الأساسي',
             'phone_alt1': 'رقم احتياطي ١',
@@ -94,13 +83,10 @@ class StudentForm(forms.ModelForm):
             # رقمان احتياطيان: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب
             'phone_alt1': forms.TextInput(attrs={'placeholder': 'يُجرَّب إن تعذّر الأول', 'dir': 'ltr'}),
             'phone_alt2': forms.TextInput(attrs={'placeholder': 'ثم هذا إن تعذّر الاثنان', 'dir': 'ltr'}),
-            # صفة الرقم: من هو صاحبه (الأب، الأم، الطالب…) — قائمة مقترحة + كتابة حرّة
-            'phone_label': forms.TextInput(attrs={'list': 'phone-labels',
-                                                  'placeholder': 'الطالب / الأب / الأم'}),
-            'phone_alt1_label': forms.TextInput(attrs={'list': 'phone-labels',
-                                                        'placeholder': 'مثال: الأب'}),
-            'phone_alt2_label': forms.TextInput(attrs={'list': 'phone-labels',
-                                                        'placeholder': 'مثال: الأم'}),
+            # صفة حرّة يكتبها المستخدم؛ لا قيمة مفترضة لأي رقم.
+            'phone_label': forms.TextInput(attrs={'placeholder': 'اكتب صفة صاحب الرقم (اختياري)'}),
+            'phone_alt1_label': forms.TextInput(attrs={'placeholder': 'اكتب صفة صاحب الرقم (اختياري)'}),
+            'phone_alt2_label': forms.TextInput(attrs={'placeholder': 'اكتب صفة صاحب الرقم (اختياري)'}),
 
             'notes': forms.TextInput(attrs={'placeholder': 'رقم ولي الأمر، ملاحظات... (اختياري)'}),
         }
@@ -127,6 +113,16 @@ class StudentForm(forms.ModelForm):
         )
         if year:
             self.initial['birth_date'] = year
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.instance.pk:
+            # نموذج قديم أو عميل لا يرسل حقول الصفة لا يمسح البيانات المخزّنة.
+            # أما إرسال الحقل فارغاً فهو مسح مقصود ويُحفظ كما هو.
+            for field in ('phone_label', 'phone_alt1_label', 'phone_alt2_label'):
+                if self.add_prefix(field) not in self.data:
+                    cleaned[field] = getattr(self.instance, field)
+        return cleaned
 
     def clean_birth_date(self):
         """سنة (عدد) ⇒ 1 يناير من تلك السنة؛ يُقبل أيضاً تاريخ كامل من عميل قديم."""

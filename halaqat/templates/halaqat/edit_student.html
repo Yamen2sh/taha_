@@ -6,7 +6,7 @@
 
 <div class="page-header">
   <h2>تعديل بيانات: {{ student.name }}</h2>
-  <div class="desc">يمكنك تعديل اسم الطالب، الحلقة، تاريخ الميلاد، أو الملاحظات</div>
+  <div class="desc">يمكنك تعديل بيانات الطالب وأرقامه وصفة صاحب كل رقم وملاحظاته</div>
 </div>
 
 <div class="panel" style="max-width:480px;">
@@ -25,17 +25,32 @@
       {{ form.birth_date }}
     </div>
     <div class="field">
-      <label for="{{ form.phone.id_for_label }}">رقم الهاتف (اختياري)</label>
+      <label for="{{ form.phone.id_for_label }}">الرقم الأساسي (اختياري)</label>
       {{ form.phone }}
     </div>
+      <div class="field">
+        <label for="{{ form.phone_label.id_for_label }}">{{ form.phone_label.label }} (اختياري)</label>
+        {{ form.phone_label }}
+        {{ form.phone_label.errors }}
+      </div>
     <div class="field">
       <label for="{{ form.phone_alt1.id_for_label }}">{{ form.phone_alt1.label }} (اختياري)</label>
       {{ form.phone_alt1 }}
     </div>
+      <div class="field">
+        <label for="{{ form.phone_alt1_label.id_for_label }}">{{ form.phone_alt1_label.label }} (اختياري)</label>
+        {{ form.phone_alt1_label }}
+        {{ form.phone_alt1_label.errors }}
+      </div>
     <div class="field">
       <label for="{{ form.phone_alt2.id_for_label }}">{{ form.phone_alt2.label }} (اختياري)</label>
       {{ form.phone_alt2 }}
     </div>
+      <div class="field">
+        <label for="{{ form.phone_alt2_label.id_for_label }}">{{ form.phone_alt2_label.label }} (اختياري)</label>
+        {{ form.phone_alt2_label }}
+        {{ form.phone_alt2_label.errors }}
+      </div>
     <div class="field">
       <label for="{{ form.notes.id_for_label }}">ملاحظات (اختياري)</label>
       {{ form.notes }}
