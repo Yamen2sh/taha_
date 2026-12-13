@@ -9,12 +9,12 @@
 {% endcomment %}
 {% for p in entries %}
 <div class="ph-row">
-  <span class="ph-lab">{{ p.label }}</span>
+  <span class="ph-lab">{{ p.label|default:'الصفة غير محددة' }}</span>
   <span class="ph-val">{{ p.display }}</span>
   {% if p.wa %}
-  <a class="ph-act wa" title="مراسلة {{ p.label }} على واتساب"
+  <a class="ph-act wa" title="مراسلة {{ p.label|default:'الرقم' }} على واتساب"
      href="https://wa.me/{{ p.wa }}" target="_blank" rel="noopener">💬</a>
-  <a class="ph-act tel" title="اتصال بـ{{ p.label }}" href="tel:+{{ p.wa }}">📞</a>
+  <a class="ph-act tel" title="اتصال بـ{{ p.label|default:'الرقم' }}" href="tel:+{{ p.wa }}">📞</a>
   {% else %}
   <span class="ph-act off" title="رقم غير صالح للمراسلة">💬</span>
   {% endif %}

@@ -552,18 +552,20 @@ class PhoneLabelsTests(AppBase):
         self.assertEqual([e['order'] for e in entries], [1, 2, 3])
         self.assertEqual([e['key'] for e in entries], ['primary', 'alt1', 'alt2'])
 
-    def test_blank_labels_fall_back(self):
+    def test_blank_labels_remain_unspecified(self):
         self.s1.phone = '0911111111'
         self.s1.save()
         entries = self.s1.phone_entries()
         self.assertEqual(len(entries), 1)
-        self.assertTrue(entries[0]['label'])      # ليست فارغة
+        self.assertEqual(entries[0]['label'], '')  # لا تُخمن صفة صاحب الرقم
 
-    def test_empty_and_duplicate_numbers_dropped(self):
+    def test_duplicate_numbers_keep_independent_labels(self):
         self.s1.phone = self.s1.phone_alt1 = '0955555555'
         self.s1.phone_alt2 = ''
+        self.s1.phone_label = 'الأب'
+        self.s1.phone_alt1_label = 'العم'
         self.s1.save()
-        self.assertEqual(len(self.s1.phone_entries()), 1)
+        self.assertEqual([e['label'] for e in self.s1.phone_entries()], ['الأب', 'العم'])
 
     def test_students_endpoint_exposes_phones_and_notes(self):
         self.s1.phone = '0911111111'
