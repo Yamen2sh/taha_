@@ -36,7 +36,10 @@ jobs:
         env:
           SECRET_KEY: ci-only-not-a-real-key
           DEBUG: "True"
-        run: python manage.py test halaqat.tests_phone_pages halaqat.tests_contacts halaqat.tests_fixes.WhatsAppAbsentSendTests halaqat.tests_fixes.WhatsAppWakeTests
+        run: python manage.py test halaqat.tests_phone_pages halaqat.tests_theme halaqat.tests_contacts halaqat.tests_fixes.WhatsAppAbsentSendTests halaqat.tests_fixes.WhatsAppWakeTests
+
+      - name: اختبار تفضيلات المظهر
+        run: node --test halaqat/tests_js/theme.test.js
 
       - name: تحميل كل قالب صراحةً (تغطية أوسع من halaqat.E001)
         env:
