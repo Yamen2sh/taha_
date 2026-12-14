@@ -15,6 +15,7 @@ urlpatterns = [
     path('circles/<int:pk>/edit/', views.edit_circle, name='edit_circle'),
     path('circles/<int:pk>/delete/', views.delete_circle, name='delete_circle'),
     path('students/<int:pk>/edit/', views.edit_student, name='edit_student'),
+    path('students/<int:pk>/contacts/', views.student_contacts, name='student_contacts'),
     path('students/<int:pk>/delete/', views.delete_student, name='delete_student'),
     path('admin-panel/', views.admin_panel, name='admin_panel'),
     path('admin-panel/viewers/<int:pk>/delete/', views.delete_viewer, name='delete_viewer'),

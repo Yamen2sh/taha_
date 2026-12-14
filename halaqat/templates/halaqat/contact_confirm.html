@@ -1,0 +1,13 @@
+{% extends 'halaqat/base.html' %}
+{% block title %}تأكيد تعديل الرقم{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>تأكيد تعديل أرقام {{ student.name }}</h2>
+  <p>{{ description }}</p>
+  <p>سيُرسل إشعار إلى تلغرام إذا كانت الخدمة مهيأة.</p>
+  <form method="post">{% csrf_token %}<input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" name="confirm" class="btn-primary">تأكيد التغيير</button>
+    <a href="{% url 'student_contacts' student.id %}">إلغاء</a>
+  </form>
+</div>
+{% endblock %}
