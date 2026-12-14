@@ -38,99 +38,90 @@ from .whatsapp_utils import (normalize_chat_id, send_whatsapp_text, whatsapp_num
 
 @login_required
 def home(request):
-    """
-    الصفحة الرئيسية: متابعة تسجيل الحضور اليومي لكل الحلقات والأساتذة
-    (هل سُجّل للجميع؟) + ملخص سريع لأعداد الطلاب في ذلك اليوم.
-    """
+    """لوحة متابعة مختصرة: الأرقام والتنبيهات ضمن الحلقات المصرح بها فقط."""
     from collections import Counter
-    from django.db.models import Count
-    selected_date = _parse_date_param(request)
 
-    circles = scoped_circles(request.user, cache_utils.circles())   # حساب الأستاذ يرى حلقاته فقط
-    # الحلقة تُقرأ من الطالب الحالي لا من السجل (السجل بلا حلقة الآن)
-    rec_by_circle = Counter(dict(
-        Attendance.objects.filter(date=selected_date, student__circle__isnull=False)
-        .values('student__circle_id').annotate(c=Count('id')).values_list('student__circle_id', 'c')
-    ))
-    teacher_done = set(TeacherAttendance.objects.filter(date=selected_date).values_list('teacher_id', 'circle_id'))
+    today = timezone.localdate()
+    selected_date = min(_parse_date_param(request), today)
+    circles = scoped_circles(request.user, cache_utils.circles())
+    circle_ids = [c['id'] for c in circles]
+    # العدد والحضور والتسميع والتنبيهات تشترك في تعريف واحد للطالب المنتظم.
+    students = Student.objects.in_circles().filter(
+        waiting_since__isnull=True, circle_id__in=circle_ids)
+    student_ids = students.values('id')
+    students_by_circle = dict(students.values('circle_id').order_by().annotate(
+        count=Count('id')).values_list('circle_id', 'count'))
+    attendance = Attendance.objects.filter(date=selected_date, student_id__in=student_ids)
+    recorded_by_circle = dict(attendance.values('student__circle_id').order_by().annotate(
+        count=Count('id')).values_list('student__circle_id', 'count'))
+    status_counts = Counter(dict(attendance.values('status').order_by().annotate(
+        count=Count('id')).values_list('status', 'count')))
+    total_students = sum(students_by_circle.values())
+    total_recorded = sum(status_counts.values())
 
-    status_counts = Counter(dict(
-        Attendance.objects.filter(date=selected_date).values('status').annotate(c=Count('id')).values_list('status', 'c')
-    ))
+    # عدم التسجيل مؤشر يحتاج مراجعة، وليس دليلاً على وجود دوام أو على الغياب.
+    teachers_done = set(TeacherAttendance.objects.filter(
+        date=selected_date, circle_id__in=circle_ids).values_list('teacher_id', 'circle_id'))
+    circle_rows = []
+    for circle in circles:
+        total = students_by_circle.get(circle['id'], 0)
+        recorded = recorded_by_circle.get(circle['id'], 0)
+        sub = circle.get('substitute')
+        teacher = sub if sub and sub.get('date') == selected_date.isoformat() else circle.get('teacher')
+        teacher_missing = bool(teacher and (teacher['id'], circle['id']) not in teachers_done)
+        state = 'empty' if not total else ('ok' if recorded == total and not teacher_missing else 'pending')
+        circle_rows.append({'circle': circle, 'students': total, 'recorded': recorded,
+                            'unrecorded': max(0, total - recorded), 'teacher_missing': teacher_missing,
+                            'teacher_name': teacher['name'] if teacher else '', 'state': state})
+    incomplete_circles = [row for row in circle_rows if row['state'] == 'pending']
+    eligible_circles = sum(row['state'] != 'empty' for row in circle_rows)
 
-    circle_rows, done_circles = [], 0
-    for c in circles:
-        recorded = rec_by_circle.get(c['id'], 0)
-        # الأستاذ المسؤول اليوم (يحلّ البديل يوم الربط المؤقت فقط)
-        sub = c.get('substitute')
-        is_sub = bool(sub and sub.get('date') == selected_date.isoformat())
-        if is_sub:
-            teacher_id, teacher_name = sub['id'], sub['name']
-        else:
-            teacher_id = c['teacher']['id'] if c['teacher'] else None
-            teacher_name = c['teacher']['name'] if c['teacher'] else ''
-        t_ok = (teacher_id, c['id']) in teacher_done if teacher_id else None
-        complete = c['students'] > 0 and recorded >= c['students'] and t_ok is not False
-        if complete:
-            done_circles += 1
-        circle_rows.append({
-            'circle': c, 'students': c['students'], 'recorded': recorded, 'teacher_ok': t_ok,
-            'teacher_name': teacher_name, 'teacher_id': teacher_id, 'is_substitute': bool(is_sub),
-            'state': 'ok' if complete else ('part' if recorded or t_ok else 'no'),
-        })
+    # القراءة على الحاضر والمستمع في السرد ليسا طالبين سمّعا صفحات جديدة.
+    recitations = (Recitation.objects.filter(date=selected_date, student_id__in=student_ids)
+                   .exclude(kind='reading').exclude(partner_role='listener'))
+    recitation = {'count': recitations.count(),
+                  'students': recitations.values('student_id').order_by().distinct().count(),
+                  'pages': sum(r.page_span for r in recitations.only('from_page', 'to_page'))}
 
-    # الأساتذة غير المرتبطين بحلقة/دورة → التفقد العام
-    free_teachers = cache_utils.free_teachers()
-    general_done = set(TeacherDailyAttendance.objects.filter(date=selected_date).values_list('teacher_id', flat=True))
-    teacher_rows = [{'teacher': t, 'ok': t['id'] in general_done} for t in free_teachers]
+    def bounded_int(name, default, minimum, maximum):
+        try:
+            value = int(request.GET.get(name, default))
+        except (TypeError, ValueError):
+            return default
+        return value if minimum <= value <= maximum else default
 
-    # الدورات: تُعرض فقط إن سُجّل فيها شيء في ذلك اليوم (لا جدول ثابت للدورات)
-    course_rows = []
-    course_rec = Counter(dict(
-        CourseAttendance.objects.filter(date=selected_date).values('course_id').annotate(c=Count('id')).values_list('course_id', 'c')
-    ))
-    if course_rec:
-        for co in Course.objects.filter(id__in=course_rec.keys()).annotate(n=Count('students')):
-            course_rows.append({'course': co, 'students': co.n, 'recorded': course_rec[co.id],
-                                'state': 'ok' if course_rec[co.id] >= co.n else 'part'})
-
-    # ── إحصائيات المحفوظات (التسميع) في اليوم المحدد ──
-    rec_qs = Recitation.objects.filter(date=selected_date)
-    rec_stats = rec_qs.aggregate(n=Count('id'))
-    rec_by_circle_today = Counter(dict(
-        rec_qs.filter(student__circle__isnull=False).values('student__circle_id').order_by()
-        .annotate(c=Count('id')).values_list('student__circle_id', 'c')))
-    rec_rows = [{'circle': c, 'count': rec_by_circle_today.get(c['id'], 0)} for c in circles]
-    recitation = {
-        'count': rec_stats['n'] or 0,                     # عدد التسميعات المسجّلة اليوم
-        'students': rec_qs.values('student_id').order_by().distinct().count(),
-        'pages': sum(r.page_span for r in rec_qs.only('from_page', 'to_page')),
-        'total_all': Recitation.objects.count(),
-        'rows': rec_rows,
-    }
-
-    total_students = sum(c['students'] for c in circles)
-    total_recorded = sum(rec_by_circle.values())
-    circle_teachers = [r for r in circle_rows if r['teacher_ok'] is not None]
+    absence_days = bounded_int('absence_days', 30, 7, 365)
+    absence_min = bounded_int('absence_min', 3, 2, 30)
+    since = selected_date - datetime.timedelta(days=min(absence_days - 1, selected_date.toordinal() - 1))
+    repeated = (Attendance.objects.filter(student_id__in=student_ids, status='absent',
+                                          date__gte=since, date__lte=selected_date)
+                .values('student_id', 'student__name', 'student__circle__name').order_by()
+                .annotate(total=Count('id')).filter(total__gte=absence_min)
+                .order_by('-total', 'student__name', 'student_id'))
+    recent_since = selected_date - datetime.timedelta(days=min(6, selected_date.toordinal() - 1))
+    recent = (students.filter(joined_at__date__gte=recent_since,
+                              joined_at__date__lte=selected_date)
+              .select_related('circle').order_by('-joined_at', 'name', 'id'))
+    is_admin_account = teacher_of(request.user) is None
+    waiting_count = Student.objects.waiting().count() if is_admin_account else None
+    show_all_absences = request.GET.get('show_absences') == '1'
+    show_all_new = request.GET.get('show_new') == '1'
     context = {
-        'active_nav': 'home',
-        'selected_date': selected_date,
-        'today': timezone.localdate(),
-        'circle_rows': circle_rows,
-        'done_circles': done_circles,
-        'all_done': done_circles == len(circles) and all(r['ok'] for r in teacher_rows),
-        'teacher_rows': teacher_rows,
-        'course_rows': course_rows,
-        'teachers_total': len(circle_teachers) + len(teacher_rows),
-        'teachers_done': sum(1 for r in circle_teachers if r['teacher_ok']) + sum(1 for r in teacher_rows if r['ok']),
-        'counts': {
-            'present': status_counts.get('present', 0), 'late': status_counts.get('late', 0),
-            'excused': status_counts.get('excused', 0), 'absent': status_counts.get('absent', 0),
-            'unrecorded': max(total_students - total_recorded, 0),
-        },
-        'total_students': total_students,
-        'total_recorded': total_recorded,
+        'active_nav': 'home', 'selected_date': selected_date, 'today': today,
+        'is_admin_account': is_admin_account,
+        'circle_rows': circle_rows, 'incomplete_circles': incomplete_circles,
+        'eligible_circles': eligible_circles,
+        'total_students': total_students, 'total_recorded': total_recorded,
+        'counts': {'present': status_counts['present'], 'late': status_counts['late'],
+                   'excused': status_counts['excused'], 'absent': status_counts['absent'],
+                   'unrecorded': max(0, total_students - total_recorded)},
         'recitation': recitation,
+        'repeated_absences': list(repeated if show_all_absences else repeated[:5]),
+        'repeated_count': repeated.count(), 'show_all_absences': show_all_absences,
+        'absence_days': absence_days, 'absence_min': absence_min,
+        'new_students': list(recent if show_all_new else recent[:5]),
+        'new_count': recent.count(), 'show_all_new': show_all_new,
+        'waiting_count': waiting_count,
     }
     return render(request, 'halaqat/home.html', context)
 
@@ -1209,10 +1200,13 @@ def absentees_list(request):
     """عرض الطلاب الغائبين (وقسم للطلاب المسجَّلين إذن) في تاريخ محدد، مع إمكانية تعديل الحالة مباشرة."""
     selected_date = _parse_date_param(request)
     circle_id = _pk_or_none(request.GET.get('circle'))
+    allowed_ids = [c['id'] for c in scoped_circles(request.user, cache_utils.circles())]
 
     def build_groups(status):
         records = Attendance.objects.filter(
-            date=selected_date, status=status, student__circle__isnull=False,
+            date=selected_date, status=status, student__circle_id__in=allowed_ids,
+            student__withdrawn_at__isnull=True, student__parked_at__isnull=True,
+            student__waiting_since__isnull=True,
         ).select_related('student', 'student__circle').order_by('student__circle__name', 'student__name')
         if circle_id:
             records = records.filter(student__circle_id=circle_id)
@@ -1248,7 +1242,7 @@ def absentees_list(request):
         'total_absent': total_absent,
         'total_excused': total_excused,
         'total_late': total_late,
-        'circles': Circle.objects.all(),
+        'circles': Circle.objects.filter(pk__in=allowed_ids),
         'selected_circle_id': circle_id,
         'active_nav': 'absentees',
     }
@@ -1608,7 +1602,8 @@ def export_attendance_csv(request):
     selected_date = _parse_date_param(request)
     circle_id = _pk_or_none(request.GET.get('circle'))
 
-    circles = Circle.objects.select_related('teacher').all()
+    allowed_ids = [c['id'] for c in scoped_circles(request.user, cache_utils.circles())]
+    circles = Circle.objects.select_related('teacher').filter(pk__in=allowed_ids)
     if circle_id:
         circles = circles.filter(pk=circle_id)
 
