@@ -194,3 +194,20 @@ class StudentContactTests(TestCase):
         self.confirm(token)
         self.student.refresh_from_db()
         self.assertEqual((self.student.phone, self.student.phone_label), ('0944555666', 'الأم'))
+
+    def test_student_admin_has_contact_modal_link_for_each_student(self):
+        response = self.client.get(reverse('admin_panel'))
+        self.assertContains(response, f'href="{self.url}" class="edit-link" data-contact-modal')
+        self.assertContains(response, 'الأرقام والأولوية')
+
+    def test_contact_modal_flow_add_preview_confirm_and_delete(self):
+        token = self.preview(action='add', number='963944555666', label='الأم', priority='1')
+        self.assertContains(self.client.get(self.url), 'أرقام أحمد')
+        self.confirm(token)
+        self.student.refresh_from_db()
+        extra = StudentExtraPhone.objects.get(student=self.student)
+        self.assertEqual(self.student.phones()[0], '963944555666')
+        token = self.preview(action='delete', key=f'extra:{extra.pk}')
+        self.assertTrue(StudentExtraPhone.objects.filter(pk=extra.pk).exists())
+        self.confirm(token)
+        self.assertFalse(StudentExtraPhone.objects.filter(pk=extra.pk).exists())

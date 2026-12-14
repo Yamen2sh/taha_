@@ -8,6 +8,9 @@ class ThemeTemplateTests(TestCase):
         response = self.client.get(reverse('login'))
         self.assertContains(response, 'data-theme-toggle', count=1)
         self.assertContains(response, 'aria-label="تفعيل الوضع الليلي"')
+        self.assertContains(response, 'data-palette-select', count=1)
+        for palette in ('navy', 'brown', 'green', 'purple'):
+            self.assertContains(response, f'value="{palette}"')
         html = response.content.decode()
         self.assertLess(html.index('halaqat/js/theme.js'), html.index('halaqat/css/theme.css'))
 
@@ -18,3 +21,4 @@ class ThemeTemplateTests(TestCase):
         self.assertContains(response, 'data-theme-toggle', count=1)
         self.assertContains(response, 'aria-pressed="false"')
         self.assertContains(response, 'halaqat/css/theme.css')
+        self.assertContains(response, 'data-palette-select', count=1)

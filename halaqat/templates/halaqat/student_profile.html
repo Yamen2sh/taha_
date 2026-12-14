@@ -17,7 +17,7 @@
   </div>
   {# أرقام التواصل بصفاتها وأزرار المراسلة — صفته تُكتب بجانب الرقم #}
   <div class="ph-card" style="margin-top:10px">
-    <div class="ph-name" style="font-size:13px">📇 أرقام التواصل · <a href="{% url 'student_contacts' student.id %}">إدارة الأرقام والأولوية</a></div>
+    <div class="ph-name" style="font-size:13px">📇 أرقام التواصل · <a href="{% url 'student_contacts' student.id %}" data-contact-modal>إدارة الأرقام والأولوية</a></div>
     {% include 'halaqat/_phone_rows.html' with entries=student.phone_entries only %}
     {% if not student.phone_entries %}<div>لا توجد أرقام تواصل.</div>{% endif %}
     {% if student.notes %}<div class="ph-note">📝 {{ student.notes }}</div>{% endif %}

@@ -4,12 +4,12 @@
 <a href="{% url 'student_profile' student.id %}" class="back-link">→ ملف الطالب</a>
 <div class="panel">
   <h2>📞 أرقام {{ student.name }}</h2>
-  <p>الأولوية 1 هي الرقم الأساسي لواتساب، ثم تُجرَّب الأرقام التالية عند تعذّر الإرسال. أي تغيير يحتاج إلى تأكيد ويُرسل إشعارًا إلى تلغرام إن كان مهيأً.</p>
+  <p class="contacts-intro">الأولوية 1 هي الرقم الأساسي لواتساب، ثم تُجرَّب الأرقام التالية عند تعذّر الإرسال. أي تغيير يحتاج إلى تأكيد ويُرسل إشعارًا إلى تلغرام إن كان مهيأً.</p>
   {% for entry in entries %}
-  <div style="border-bottom:1px solid #ddd;padding:10px 0">
-    <b>{{ entry.order }}. {{ entry.label|default:'الصفة غير محددة' }}</b> — <span dir="ltr">{{ entry.number }}</span>
-    {% if entry.order == 1 %} <b>الأساسي</b>{% endif %}
-    <details><summary>تعديل الرقم أو الصفة</summary>
+  <div class="contact-row">
+    <div class="contact-row-header"><b>{{ entry.order }}. {{ entry.label|default:'الصفة غير محددة' }}</b> — <span class="contact-number">{{ entry.number }}</span>
+      {% if entry.order == 1 %}<span class="contact-primary">الأساسي</span>{% endif %}</div>
+    <details class="contact-edit"><summary>تعديل الرقم أو الصفة</summary>
       <form method="post">{% csrf_token %}
         <input type="hidden" name="action" value="edit"><input type="hidden" name="key" value="{{ entry.key }}">
         <label>الرقم <input type="text" name="number" dir="ltr" maxlength="20" value="{{ entry.number }}" required></label>
@@ -17,24 +17,27 @@
         <button type="submit" name="preview">معاينة التعديل</button>
       </form>
     </details>
-    <form method="post" style="display:inline-block">{% csrf_token %}
-      <input type="hidden" name="action" value="move"><input type="hidden" name="key" value="{{ entry.key }}">
-      <label>الأولوية <input type="number" name="priority" min="1" max="{{ entries|length }}" value="{{ entry.order }}" required style="width:70px"></label>
-      <button type="submit" name="preview">تغيير الأولوية</button>
-    </form>
-    <form method="post" style="display:inline-block">{% csrf_token %}
-      <input type="hidden" name="action" value="delete"><input type="hidden" name="key" value="{{ entry.key }}">
-      <button type="submit" name="preview">حذف</button>
-    </form>
+    <div class="contact-actions">
+      <form method="post">{% csrf_token %}
+        <input type="hidden" name="action" value="move"><input type="hidden" name="key" value="{{ entry.key }}">
+        <label>الأولوية <input type="number" name="priority" min="1" max="{{ entries|length }}" value="{{ entry.order }}" required></label>
+        <button type="submit" name="preview">تغيير الأولوية</button>
+      </form>
+      <form method="post">{% csrf_token %}
+        <input type="hidden" name="action" value="delete"><input type="hidden" name="key" value="{{ entry.key }}">
+        <button type="submit" name="preview">حذف</button>
+      </form>
+    </div>
   </div>
   {% empty %}<p>لا توجد أرقام لهذا الطالب.</p>{% endfor %}
-  <h3>إضافة رقم</h3>
-  <form method="post">{% csrf_token %}
-    <input type="hidden" name="action" value="add">
-    <div class="field"><label for="number">الرقم مع رمز الدولة</label><input id="number" type="text" name="number" dir="ltr" maxlength="20" placeholder="9639xxxxxxxx" required></div>
-    <div class="field"><label for="label">صفة صاحب الرقم (اختياري)</label><input id="label" type="text" name="label" maxlength="40"></div>
-    <div class="field"><label for="priority">الأولوية (1 للرقم الأساسي)</label><input id="priority" type="number" name="priority" min="1" max="{{ entries|length|add:1 }}" value="{{ entries|length|add:1 }}" required></div>
-    <button type="submit" name="preview" class="btn-primary">معاينة الإضافة</button>
-  </form>
+  <div class="contacts-add"><h3>إضافة رقم</h3>
+    <form method="post">{% csrf_token %}
+      <input type="hidden" name="action" value="add">
+      <div class="field"><label for="number">الرقم مع رمز الدولة</label><input id="number" type="text" name="number" dir="ltr" maxlength="20" placeholder="9639xxxxxxxx" required></div>
+      <div class="field"><label for="label">صفة صاحب الرقم (اختياري)</label><input id="label" type="text" name="label" maxlength="40"></div>
+      <div class="field"><label for="priority">الأولوية (1 للرقم الأساسي)</label><input id="priority" type="number" name="priority" min="1" max="{{ entries|length|add:1 }}" value="{{ entries|length|add:1 }}" required></div>
+      <button type="submit" name="preview" class="btn-primary">معاينة الإضافة</button>
+    </form>
+  </div>
 </div>
 {% endblock %}

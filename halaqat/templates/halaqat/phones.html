@@ -103,7 +103,7 @@
       {% for r in rows %}
       <article class="ph-card">
         <div class="ph-name">{{ r.student.name }}</div>
-        <div class="ph-circle">{{ r.student.circle.name }} · <a href="{% url 'student_contacts' r.student.id %}">إدارة الأرقام والأولوية</a></div>
+        <div class="ph-circle">{{ r.student.circle.name }} · <a href="{% url 'student_contacts' r.student.id %}" data-contact-modal>إدارة الأرقام والأولوية</a></div>
         {# كل رقم بصفته وزر مراسلة فورية — نفس ترتيب التجربة في التطبيق #}
         {% include 'halaqat/_phone_rows.html' with entries=r.entries only %}
         {% if not r.count %}<div class="ph-num missing">لا يوجد رقم — أضِفه من ملف Excel</div>{% endif %}
