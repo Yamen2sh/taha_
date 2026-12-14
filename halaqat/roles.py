@@ -7,7 +7,7 @@ from functools import wraps
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
+from django.http import JsonResponse, HttpResponseForbidden
 from django.shortcuts import redirect
 from django.urls import resolve, Resolver404
 
@@ -44,9 +44,16 @@ def teacher_of(user):
     from .models import TeacherAccount
     try:
         acc = user.teacher_account
-    except Exception:                      # لا صف ربط، أو الجدول غير مُرحَّل بعد
+    except TeacherAccount.DoesNotExist:
         return None
     return acc.teacher
+
+
+def is_unlinked_teacher(user):
+    """حساب معلّم فُك ربطه لا يتحول إلى حساب إداري تلقائياً."""
+    return bool(user and user.is_authenticated and not user.is_superuser
+                and user.groups.filter(name=TEACHER_GROUP).exists()
+                and teacher_of(user) is None)
 
 
 def scoped_circles(user, circles):
@@ -90,6 +97,19 @@ def can_use_circle(user, circle_id):
     return TeacherAccount.objects.filter(user=user, teacher__circles__id=circle_id).exists()
 
 
+def admin_account_required(view_func):
+    """الأدوات الإدارية العامة لا تُتاح للحساب المرتبط بأستاذ أو للمشاهد."""
+    @wraps(view_func)
+    @login_required
+    def _wrapped(request, *args, **kwargs):
+        if teacher_of(request.user) is not None or is_unlinked_teacher(request.user) or is_viewer(request.user):
+            if request.method != 'GET' or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return JsonResponse({'ok': False, 'error': 'هذه الصفحة للإدارة فقط'}, status=403)
+            return HttpResponseForbidden('هذه الصفحة للإدارة فقط')
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
 def superuser_required(view_func):
     """
     يقصر الصفحة على المدير العام (superuser): صفحة المطور، النسخ الاحتياطي، الاستيراد والترحيل.
@@ -116,6 +136,16 @@ class ViewerAccessMiddleware:
 
     def __call__(self, request):
         user = getattr(request, 'user', None)
+        if user is not None and is_unlinked_teacher(user):
+            try:
+                name = resolve(request.path_info).url_name
+            except Resolver404:
+                name = None
+            if name not in {'login', 'logout'}:
+                text = 'حساب الأستاذ غير مرتبط حالياً؛ راجع الإدارة.'
+                if request.path_info.startswith('/api/') or request.method != 'GET':
+                    return JsonResponse({'ok': False, 'error': text}, status=403)
+                return HttpResponseForbidden(text)
         if user is not None and is_viewer(user):
             # واجهة REST تحرس نفسها بصلاحياتها (IsTeacherOrAdmin) وتردّ 403 JSON،
             # فلا نحولها إلى إعادة توجيه لصفحة الإحصاءات.
@@ -193,11 +223,15 @@ def roles_context(request):
     if not (user and user.is_authenticated):
         return {'is_viewer': False}
     is_super = bool(user.is_superuser)
+    is_teacher_account = teacher_of(user) is not None
     # صفحة المطور للمدير العام فقط: لا يظهر رابطها لغيره
-    more = _NAV_VIEWER_MORE if viewer else [i for i in _NAV_MORE if is_super or i[0] != 'developer_page']
+    more = _NAV_VIEWER_MORE if viewer else [i for i in _NAV_MORE
+        if (is_super or i[0] != 'developer_page')
+        and (not is_teacher_account or i[0] not in {'admin_panel', 'withdrawn_students'})]
     return {
         'is_viewer': viewer,
         'is_superuser': is_super,
+        'is_teacher_account': is_teacher_account,
         'nav_main': _nav(_NAV_VIEWER_MAIN if viewer else _NAV_MAIN),
         'nav_more': _nav(more),
     }

@@ -8,7 +8,7 @@
 from rest_framework import permissions
 
 from ..models import Circle, TeacherAccount
-from ..roles import is_viewer, teacher_of
+from ..roles import is_viewer, is_unlinked_teacher, teacher_of
 
 
 class IsTeacherOrAdmin(permissions.BasePermission):
@@ -20,13 +20,15 @@ class IsTeacherOrAdmin(permissions.BasePermission):
         user = request.user
         if not (user and user.is_authenticated):
             return False
-        if is_viewer(user):
+        if is_viewer(user) or is_unlinked_teacher(user):
             return False
         return True
 
 
 def allowed_circle_ids(user):
     """معرّفات الحلقات المسموح بها لهذا المستخدم (None للمدير = كل الحلقات)."""
+    if is_unlinked_teacher(user):
+        return set()
     teacher = teacher_of(user)
     if teacher is None:
         return None

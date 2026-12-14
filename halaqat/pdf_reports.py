@@ -401,7 +401,12 @@ def build_stats_pdf(ctx):
                       leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)])])
 
     who_label = {'students': 'الطلاب فقط', 'staff': 'الكادر فقط', 'both': 'الطلاب والكادر'}[ctx['who']]
-    scope_label = f"حلقة {ctx['circle'].name}" if ctx['circle'] else 'كامل المسجد (حلقات + دورات + تفقد عام)'
+    if ctx['circle']:
+        scope_label = f"حلقة {ctx['circle'].name}"
+    elif ctx.get('limited_to_circles'):
+        scope_label = 'الحلقات المتاحة وسجلات طلابها في الدورات'
+    else:
+        scope_label = 'كامل المسجد (حلقات + دورات + تفقد عام)'
     now = timezone.localtime()                      # توقيت الرياض لا توقيت الخادم (UTC)
 
     story = [

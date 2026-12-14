@@ -29,7 +29,7 @@ from .models import (
 )
 from .forms import CircleForm, StudentForm, CourseForm, WhatsAppAbsentForm, ViewerAccountForm
 from .roles import (TEACHER_GROUP, VIEWER_GROUP, is_viewer, superuser_required,
-                    teacher_of, scoped_circles, can_use_circle)
+                    teacher_of, scoped_circles, can_use_circle, admin_account_required)
 from .telegram_utils import (send_telegram_message, send_telegram_document_bytes,
                              queue_telegram_line)
 from .whatsapp_utils import (normalize_chat_id, send_whatsapp_text, whatsapp_number_available,
@@ -535,7 +535,7 @@ def save_course_attendance(request, course_id):
     return JsonResponse({'ok': True, 'counts': counts})
 
 
-@login_required
+@admin_account_required
 def edit_course(request, pk):
     course = get_object_or_404(Course, pk=pk)
     if request.method == 'POST':
@@ -556,7 +556,7 @@ def edit_course(request, pk):
     return render(request, 'halaqat/edit_course.html', context)
 
 
-@login_required
+@admin_account_required
 @require_POST
 def delete_course(request, pk):
     course = get_object_or_404(Course, pk=pk)
@@ -646,7 +646,7 @@ def save_teacher_attendance_general(request):
     return JsonResponse({'ok': True})
 
 
-@login_required
+@admin_account_required
 @require_POST
 def delete_teacher(request, pk):
     """حذف أستاذ (متاح فقط إن لم يكن مرتبطاً بأي حلقة أو دورة حالياً، لتفادي فقدان البيانات بالخطأ)."""
@@ -772,7 +772,7 @@ def _queue_whatsapp_absent_messages(selected_date, circle, message_template, sel
         connections.close_all()
 
 
-@login_required
+@admin_account_required
 def admin_panel(request):
     circle_form = CircleForm()
     student_form = StudentForm()
@@ -929,7 +929,7 @@ def _viewer_users():
     return get_user_model().objects.filter(groups__name=VIEWER_GROUP, is_superuser=False).order_by('username')
 
 
-@login_required
+@admin_account_required
 @require_POST
 def delete_viewer(request, pk):
     user = get_object_or_404(_viewer_users(), pk=pk)
@@ -940,7 +940,7 @@ def delete_viewer(request, pk):
     return redirect('admin_panel')
 
 
-@login_required
+@admin_account_required
 def edit_circle(request, pk):
     circle = get_object_or_404(Circle, pk=pk)
     if request.method == 'POST':
@@ -964,12 +964,17 @@ def edit_circle(request, pk):
 @login_required
 def edit_student(request, pk):
     student = get_object_or_404(Student, pk=pk)
-    if teacher_of(request.user) is not None and not can_use_circle(request.user, student.circle_id):
+    is_teacher_account = teacher_of(request.user) is not None
+    if is_teacher_account and not can_use_circle(request.user, student.circle_id):
         from django.http import HttpResponseForbidden
         return HttpResponseForbidden('ليس لديك صلاحية تعديل بيانات هذا الطالب.')
+    form = StudentForm(request.POST if request.method == 'POST' else None, instance=student)
+    if is_teacher_account:
+        # النقل بين الحلقات صلاحية إدارية، حتى عند التلاعب بطلب النموذج.
+        form.fields['circle'].disabled = True
+        form.fields['circle'].queryset = Circle.objects.filter(pk=student.circle_id)
     if request.method == 'POST':
         before = [(e['key'], e['number'], e['label']) for e in student.phone_entries()]
-        form = StudentForm(request.POST, instance=student)
         if form.is_valid():
             form.save()
             after = [(e['key'], e['number'], e['label']) for e in student.phone_entries()]
@@ -981,9 +986,7 @@ def edit_student(request, pk):
                                     who=request.user.get_username())
             messages.success(request, 'تم تحديث بيانات الطالب بنجاح.')
             _log_admin_action(request, f'✏️ تعديل طالب: {student.name}')
-            return redirect('admin_panel')
-    else:
-        form = StudentForm(instance=student)
+            return redirect('student_profile', student_id=student.id) if is_teacher_account else redirect('admin_panel')
 
     context = {
         'form': form,
@@ -1138,7 +1141,7 @@ def student_contacts(request, pk):
     return render(request, 'halaqat/student_contacts.html', {'student': student, 'entries': student.phone_entries()})
 
 
-@login_required
+@admin_account_required
 @require_POST
 def delete_circle(request, pk):
     circle = get_object_or_404(Circle, pk=pk)
@@ -1155,7 +1158,7 @@ def delete_circle(request, pk):
     return redirect('admin_panel')
 
 
-@login_required
+@admin_account_required
 @require_POST
 def delete_student(request, pk):
     student = get_object_or_404(Student, pk=pk)
@@ -2804,13 +2807,18 @@ def _parse_iso(s):
         return None
 
 
-def _first_record_date():
+def _first_record_date(visible_ids=None):
     from django.db.models import Min
     # سجلات الطلاب تُحسب للمسنَدين لحلقة فقط (المفصول والمنتظر لا يؤثران في المدى الزمني)
-    dates = [Attendance.objects.filter(student__circle__isnull=False)
-             .aggregate(d=Min('date'))['d']]
-    dates += [m.objects.aggregate(d=Min('date'))['d'] for m in
-              (TeacherAttendance, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance)]
+    if visible_ids is None:
+        sources = [Attendance.objects.filter(student__circle__isnull=False),
+                   TeacherAttendance.objects.all(), CourseAttendance.objects.all(),
+                   CourseTeacherAttendance.objects.all(), TeacherDailyAttendance.objects.all()]
+    else:
+        sources = [Attendance.objects.filter(student__circle_id__in=visible_ids),
+                   TeacherAttendance.objects.filter(circle_id__in=visible_ids),
+                   CourseAttendance.objects.filter(student__circle_id__in=visible_ids)]
+    dates = [qs.aggregate(d=Min('date'))['d'] for qs in sources]
     dates = [d for d in dates if d]
     return min(dates) if dates else None
 
@@ -2822,6 +2830,17 @@ def _stats_context(request, top_limit=None, paginate=False):
     today = timezone.localdate()
     g = request.GET
 
+    # نطاق الحلقة يُحسب قبل الفترة كي لا يكشف أول سجل في حلقات أخرى.
+    _tf = teacher_of(getattr(request, 'user', None))
+    _all_circles = list(Circle.objects.order_by('display_order', 'name'))
+    if _tf is None:
+        circles = _all_circles
+        visible_ids = None
+    else:
+        allowed = {c['id'] for c in scoped_circles(request.user, cache_utils.circles())}
+        circles = [c for c in _all_circles if c.id in allowed]
+        visible_ids = sorted(allowed)
+
     # ── الفترة: من تاريخ … إلى تاريخ (مع دعم ?month=YYYY-MM القديم) ──
     start, end = _parse_iso(g.get('from')), _parse_iso(g.get('to'))
     if not start and not end and g.get('month'):
@@ -2831,7 +2850,8 @@ def _stats_context(request, top_limit=None, paginate=False):
             end = start.replace(day=calendar.monthrange(y, m)[1])
         except (ValueError, TypeError):
             pass
-    first_record = cache_utils.stats_cached('first_record:v3', _first_record_date) or today
+    first_record = cache_utils.stats_cached(
+        f'first_record:v4:{visible_ids}', lambda: _first_record_date(visible_ids)) or today
     if not start:
         start = first_record                       # افتراضياً: من أول تاريخ مسجّل
     if not end:
@@ -2875,19 +2895,6 @@ def _stats_context(request, top_limit=None, paginate=False):
     age_min = None if age_min is None else min(max(age_min, 0), 150)      # قيم ضخمة كانت تُسقط الصفحة (سنة خارج المدى)
     age_max = None if age_max is None else min(max(age_max, 0), 150)
 
-    # حساب الأستاذ لا يرى إلا حلقاته؛ المدير يرى الكل. القائمة نفسها تُستخدم في
-    # القائمة المنسدلة وفي التحقق من صحة scope، فلا يمكن تجاوز النطاق بمعرّف يدوي.
-    _tf = teacher_of(getattr(request, 'user', None))
-    _all_circles = list(Circle.objects.order_by('display_order', 'name'))
-    if _tf is None:
-        circles = _all_circles
-    else:
-        _allowed = {c['id'] for c in scoped_circles(
-            request.user, [{'id': c.id, 'teacher': {'id': c.teacher_id}, 'substitute': None}
-                           for c in _all_circles])}
-        _allowed |= set(Circle.objects.filter(teacher=_tf).values_list('id', flat=True))
-        _allowed |= set(Circle.objects.filter(substitute_teacher=_tf).values_list('id', flat=True))
-        circles = [c for c in _all_circles if c.id in _allowed]
     circle = None
     if scope != 'all':
         try:
@@ -2907,10 +2914,6 @@ def _stats_context(request, top_limit=None, paginate=False):
         age_q['student__birth_date__lte'] = _years_ago(age_min)
     if age_max is not None:
         age_q['student__birth_date__gt'] = _years_ago(age_max + 1)
-
-    # الأستاذ لا يرى إلا حلقاته حتى في نطاق «كل الحلقات»؛ المدير يرى الكل.
-    # (بدون هذا كان ?scope=all يعرض لحساب الأستاذ طلاب حلقات غيره)
-    visible_ids = None if _tf is None else sorted(_allowed)
 
     def _build_bundle():
         """الحساب الثقيل: مصادر السجلات → إحصائيات الطلاب/الكادر/السبر. يُخزَّن في الكاش لكل مجموعة فلاتر."""
@@ -2949,12 +2952,14 @@ def _stats_context(request, top_limit=None, paginate=False):
             student_sources.append(dict(qs=CourseAttendance.objects.filter(**course_enrolled, **age_q), label='@course__name', prefix='دورة ',
                                         pid='student_id', pname='student__name', psub='student__circle__name',
                                         group='course_id', expected=(CourseAttendance.objects.filter(**course_enrolled), 'course_id')))
-            staff_sources.append(dict(qs=CourseTeacherAttendance.objects.all(), label='@course__name', prefix='دورة ',
-                                      pid='teacher_id', pname='teacher__name',
-                                      group='course_id', expected=(CourseAttendance.objects.all(), 'course_id')))
-            staff_sources.append(dict(qs=TeacherDailyAttendance.objects.all(), label='التفقد العام',
-                                      pid='teacher_id', pname='teacher__name',
-                                      expected=(TeacherDailyAttendance.objects.all(), None)))
+            # الدورات والتفقد العام غير مرتبطين بحلقة؛ لا يُكشفان لحساب الأستاذ.
+            if visible_ids is None:
+                staff_sources.append(dict(qs=CourseTeacherAttendance.objects.all(), label='@course__name', prefix='دورة ',
+                                          pid='teacher_id', pname='teacher__name',
+                                          group='course_id', expected=(CourseAttendance.objects.all(), 'course_id')))
+                staff_sources.append(dict(qs=TeacherDailyAttendance.objects.all(), label='التفقد العام',
+                                          pid='teacher_id', pname='teacher__name',
+                                          expected=(TeacherDailyAttendance.objects.all(), None)))
 
         student_meta = None
         if who in ('students', 'both'):
@@ -2990,7 +2995,7 @@ def _stats_context(request, top_limit=None, paginate=False):
     bundle = cache_utils.stats_cached(
         # v2: الإحصاءات تُحسب للمسنَدين لحلقات فقط وبحلقة الطالب الحالية — مفتاح جديد
         # v3: سجل الحضور بلا حلقة — الأرقام تُحسب بالحلقة الحالية للطالب
-        f'bundle:v4:{start}:{end}:{scope}:{who}:{age_min}:{age_max}:{today}:{visible_ids}',
+        f'bundle:v5:{start}:{end}:{scope}:{who}:{age_min}:{age_max}:{today}:{visible_ids}',
         _build_bundle)
 
     try:
@@ -3023,6 +3028,7 @@ def _stats_context(request, top_limit=None, paginate=False):
         'days_span': (end - start).days + 1,
         'quick_ranges': quick_ranges, 'keep_qs': filter_qs.urlencode(),
         'circles': circles, 'scope': scope, 'circle': circle, 'who': who,
+        'limited_to_circles': visible_ids is not None,
         'sort': sort, 'age_min': age_min, 'age_max': age_max,
         'sort_custom': sort not in _STATS_BASE_SORTS,       # فرز بعمود الجدول → خيار «حسب العمود المختار»
         'has_birth_dates': bundle['has_birth_dates'],
@@ -3058,7 +3064,7 @@ def _sabr_stats(start, end, circle, age_q, circles):
     from collections import Counter, defaultdict
     sq = {k.replace('student__', ''): v for k, v in age_q.items()}
     # السبر يخصّ الطلاب المسنَدين لحلقة فقط — لا مفصول ولا منتظر ولا موقوف
-    students = Student.objects.in_circles().filter(**sq)
+    students = Student.objects.in_circles().filter(**sq, circle_id__in=[c.id for c in circles])
     if circle:
         students = students.filter(circle=circle)
     stu = dict(students.values_list('id', 'circle_id'))
@@ -3222,7 +3228,7 @@ def _log_student_move(request, text):
     queue_telegram_line('🔀 ' + text, who=who)
 
 
-@login_required
+@admin_account_required
 def teacher_links_page(request):
     """
     ربط كل أستاذ بحلقته — واجهة أفقية مبسّطة شبيهة بلوحة الفرز:
@@ -3248,7 +3254,7 @@ def teacher_links_page(request):
     })
 
 
-@login_required
+@admin_account_required
 @require_POST
 def teacher_link_set(request):
     """
@@ -3304,7 +3310,7 @@ def teacher_link_set(request):
     }})
 
 
-@login_required
+@admin_account_required
 def sort_students_page(request):
     """
     لوحة الفرز: أربع حلقات في الشبكة + «الحاوية الفارغة» عموداً خامساً بطول الصفحة،
@@ -3455,7 +3461,7 @@ def sort_students_page(request):
     })
 
 
-@login_required
+@admin_account_required
 @require_POST
 def sort_students_move(request):
     """
@@ -3547,7 +3553,7 @@ def sort_students_move(request):
     })
 
 
-@login_required
+@admin_account_required
 @require_POST
 def sort_students_add(request):
     """
@@ -3649,7 +3655,7 @@ def sort_students_add(request):
     return JsonResponse({'ok': False, 'error': 'نوع غير معروف'}, status=400)
 
 
-@login_required
+@admin_account_required
 @require_POST
 def sort_students_teacher_move(request):
     """
@@ -3696,7 +3702,7 @@ def sort_students_teacher_move(request):
     }})
 
 
-@login_required
+@admin_account_required
 @require_POST
 def sort_students_delete(request):
     """
@@ -3744,7 +3750,7 @@ def sort_students_delete(request):
     return JsonResponse({'ok': False, 'error': 'نوع غير معروف'}, status=400)
 
 
-@login_required
+@admin_account_required
 @require_POST
 def sort_students_circle_delete_info(request):
     """تفاصيل تأكيد حذف حلقة: عدد طلابها (سيُحذفون معها)."""
@@ -4186,7 +4192,7 @@ def _assistant_spec_from_post(request):
     return data if isinstance(data, dict) else None
 
 
-@login_required
+@admin_account_required
 def stats_assistant_page(request):
     circles = [{'id': c['id'], 'name': c['name']} for c in cache_utils.circles()]
     history = [{
@@ -4219,7 +4225,7 @@ def _assistant_run_response(request, raw, question, via):
     return JsonResponse({'ok': True, 'spec': spec, 'result': result, 'warnings': warnings})
 
 
-@login_required
+@admin_account_required
 @require_POST
 def stats_assistant_ask(request):
     """سؤال بالذكاء الاصطناعي: السؤال ⇒ مواصفة ⇒ جدول (النموذج لا يرى أي بيانات طلاب)."""
@@ -4255,7 +4261,7 @@ def stats_assistant_ask(request):
     return _assistant_run_response(request, raw, question, 'ai')
 
 
-@login_required
+@admin_account_required
 @require_POST
 def stats_assistant_run(request):
     """تشغيل مواصفة (من «تعديل التفسير» أو من سجل الأسئلة) دون أي استدعاء للذكاء الاصطناعي."""
@@ -4265,7 +4271,7 @@ def stats_assistant_run(request):
     return _assistant_run_response(request, data, '', 'manual')
 
 
-@login_required
+@admin_account_required
 @require_POST
 def stats_assistant_export(request, fmt):
     """تصدير نتيجة المواصفة نفسها إلى Excel أو PDF (تُعاد المعالجة فتتطابق مع الجدول المعروض)."""
@@ -4295,7 +4301,7 @@ def stats_assistant_export(request, fmt):
 
 
 # ── المفصولون: سجلات محفوظة خارج الحلقات، تنتظر العودة ──────────────────────
-@login_required
+@admin_account_required
 def withdrawn_students_page(request):
     """
     صفحة «المفصولون»: كل طالب أُوقف عن الحلقة (بدل حذفه). سجله وحضوره وتسميعه
@@ -4346,7 +4352,7 @@ def withdrawn_students_page(request):
     })
 
 
-@login_required
+@admin_account_required
 @require_POST
 def withdrawn_student_reinstate(request):
     """إعادة طالب مفصول: يُمسح ختم الفصل ويُسند لحلقة (circle_id أو park للحاوية)."""
@@ -4382,7 +4388,7 @@ def withdrawn_student_reinstate(request):
 
 
 # ── قائمة الانتظار: تسجيل طالب بكل بياناته قبل إسناده لحلقة ──────────────────
-@login_required
+@admin_account_required
 @require_POST
 def waiting_student_add(request):
     """
@@ -4417,7 +4423,7 @@ def waiting_student_add(request):
     }, 'total_waiting': Student.objects.waiting().count()})
 
 
-@login_required
+@admin_account_required
 @require_POST
 def waiting_student_move(request):
     """
@@ -4510,7 +4516,7 @@ def _sort_export_data():
     }
 
 
-@login_required
+@admin_account_required
 def sort_students_export(request, fmt):
     """تنزيل لوحة الفرز كاملة: pdf («كامل الحلقات») أو xlsx (جدول)."""
     from urllib.parse import quote
@@ -4546,7 +4552,7 @@ def sort_students_export(request, fmt):
 
 
 # ── ترتيب الحلقات بالسحب والإفلات (يضبط display_order) ────────────────────
-@login_required
+@admin_account_required
 def circles_order_page(request):
     """
     واجهة ترتيب الحلقات: بطاقة لكل حلقة تُسحب لتغيير موضعها، والرقم (1، 2، 3…)
@@ -4569,7 +4575,7 @@ def circles_order_page(request):
     })
 
 
-@login_required
+@admin_account_required
 @require_POST
 def circles_reorder(request):
     """
@@ -4632,7 +4638,8 @@ def teacher_accounts_page(request):
             else:
                 from django.contrib.auth.models import Group
                 user = User.objects.create_user(username=username, password=password)
-                user.groups.add(*Group.objects.filter(name=TEACHER_GROUP))
+                group, _ = Group.objects.get_or_create(name=TEACHER_GROUP)
+                user.groups.add(group)
                 TeacherAccount.objects.create(user=user, teacher=teacher)
                 messages.success(request, f'أُنشئ حساب «{username}» للأستاذ «{teacher.name}» — يرى حلقاته فقط.')
                 _log_admin_action(request, f'👤 حساب أستاذ جديد: {username} ← {teacher.name}')
@@ -4648,6 +4655,9 @@ def teacher_accounts_page(request):
             elif TeacherAccount.objects.filter(teacher=teacher).exists():
                 messages.error(request, f'للأستاذ «{teacher.name}» حساب مربوط بالفعل.')
             else:
+                from django.contrib.auth.models import Group
+                group, _ = Group.objects.get_or_create(name=TEACHER_GROUP)
+                user.groups.add(group)
                 TeacherAccount.objects.create(user=user, teacher=teacher)
                 messages.success(request, f'تم ربط «{user.get_username()}» بالأستاذ «{teacher.name}».')
                 _log_admin_action(request, f'🔗 ربط حساب: {user.get_username()} ← {teacher.name}')
@@ -4655,8 +4665,11 @@ def teacher_accounts_page(request):
             acc = TeacherAccount.objects.filter(pk=_pk_or_none(request.POST.get('account_id'))).first()
             if acc:
                 who, name = acc.user.get_username(), acc.teacher.name
+                from django.contrib.auth.models import Group
+                group, _ = Group.objects.get_or_create(name=TEACHER_GROUP)
+                acc.user.groups.add(group)
                 acc.delete()
-                messages.success(request, f'فُكّ ربط «{who}» عن «{name}» (الحساب باقٍ).')
+                messages.success(request, f'فُكّ ربط «{who}» عن «{name}»؛ يبقى الحساب بلا وصول حتى إعادة ربطه.')
                 _log_admin_action(request, f'✂️ فكّ ربط حساب: {who} ← {name}')
         elif action == 'reset_password':
             acc = TeacherAccount.objects.filter(pk=_pk_or_none(request.POST.get('account_id'))).first()
