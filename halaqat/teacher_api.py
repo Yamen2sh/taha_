@@ -412,7 +412,7 @@ def circle_students(request, auth):
     if day > today:
         day = today
 
-    students = list(circle.current_students().order_by('name', 'id'))
+    students = list(circle.current_students().prefetch_related('extra_phones').order_by('name', 'id'))
     ids = [s.id for s in students]
 
     statuses = dict(Attendance.objects

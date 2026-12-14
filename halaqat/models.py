@@ -159,6 +159,8 @@ class Student(models.Model):
     phone_label = models.CharField('صفة الرقم الأساسي', max_length=40, blank=True, default='')
     phone_alt1_label = models.CharField('صفة احتياطي ١', max_length=40, blank=True, default='')
     phone_alt2_label = models.CharField('صفة احتياطي ٢', max_length=40, blank=True, default='')
+    # مفاتيح الخانات مرتّبة حسب أولوية واتساب، والفارغ يحافظ على ترتيب الأرقام القديمة.
+    phone_order = models.JSONField('ترتيب أرقام التواصل', default=list, blank=True)
     circle = models.ForeignKey(
         Circle, verbose_name='الحلقة',
         # SET_NULL (لا CASCADE): حذف حلقة يجب ألّا يمحو سجلات طلابها — يصبحون «بلا حلقة»
@@ -217,44 +219,38 @@ class Student(models.Model):
         return age_from_birth_date(self.birth_date)
 
     def phones(self):
-        """
-        كل أرقام الطالب الصالحة بالترتيب: الأساسي ثم الاحتياطيان.
-        الرقم «-» أو «—» يعني خانة ناقصة لا رقماً، فيُتجاهل.
-        """
-        out = []
-        for raw in (self.phone, self.phone_alt1, self.phone_alt2):
-            val = (raw or '').strip()
-            if val and val not in ('-', '—') and val not in out:
-                out.append(val)
-        return out
+        """أرقام التواصل بترتيب الأولوية، بلا فراغات أو تكرار للإرسال."""
+        result = []
+        for entry in self.phone_entries():
+            if entry['number'] not in result:
+                result.append(entry['number'])
+        return result
 
     def phone_entries(self):
-        """أرقام الطالب مع صفاتها المدخلة، بلا افتراض صفة لأي رقم.
-
-        كل خانة غير فارغة تُعرض مستقلة، حتى إن تكرر الرقم، لأن لكل خانة
-        صفتها التي أدخلها المستخدم. الترتيب الأساسي ثم الاحتياطيان.
-        """
-        pairs = (
-            ('primary', 'phone_label', self.phone),
-            ('alt1', 'phone_alt1_label', self.phone_alt1),
-            ('alt2', 'phone_alt2_label', self.phone_alt2),
-        )
+        """الخانات القديمة والأرقام الإضافية بترتيب المستخدم، دون تخمين صفاتها."""
         from .whatsapp_utils import display_phone, wa_number
-        out = []
-        for key, label_field, raw in pairs:
+        pairs = [
+            ('primary', self.phone_label, self.phone),
+            ('alt1', self.phone_alt1_label, self.phone_alt1),
+            ('alt2', self.phone_alt2_label, self.phone_alt2),
+        ]
+        if self.pk:
+            pairs.extend((f'extra:{p.pk}', p.label, p.number) for p in self.extra_phones.all())
+        values = {}
+        for key, label, raw in pairs:
             number = (raw or '').strip()
-            if not number or number in ('-', '—'):
-                continue
-            label = (getattr(self, label_field) or '').strip()
-            out.append({
-                'key': key,
-                'label': label,
-                'number': number,
-                'display': display_phone(number) or number,
-                'wa': wa_number(number),
-                'order': len(out) + 1,
-            })
-        return out
+            if number and number not in ('-', '—'):
+                values[key] = {'key': key, 'label': (label or '').strip(), 'number': number,
+                               'display': display_phone(number) or number, 'wa': wa_number(number)}
+        order = self.phone_order if isinstance(self.phone_order, list) else []
+        keys = []
+        for key in list(order) + list(values):
+            if isinstance(key, str) and key in values and key not in keys:
+                keys.append(key)
+        entries = []
+        for position, key in enumerate(keys, 1):
+            entries.append({**values[key], 'order': position})
+        return entries
 
     @property
     def is_parked(self):
@@ -327,6 +323,18 @@ class Student(models.Model):
         return Attendance.objects.filter(
             student=self, status='absent', date__gte=since, date__lte=before_date,
         ).count()
+
+
+class StudentExtraPhone(models.Model):
+    """رقم إضافي؛ الخانات الثلاث السابقة تبقى كما هي للتوافق مع الاستيراد القديم."""
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='extra_phones')
+    number = models.CharField('رقم الهاتف', max_length=20)
+    label = models.CharField('صفة صاحب الرقم', max_length=40, blank=True, default='')
+
+    class Meta:
+        ordering = ['id']
+        verbose_name = 'رقم طالب إضافي'
+        verbose_name_plural = 'أرقام الطلاب الإضافية'
 
 
 class Attendance(models.Model):

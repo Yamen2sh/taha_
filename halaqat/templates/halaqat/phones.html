@@ -29,7 +29,7 @@
   <h2>📇 أرقام الطلاب</h2>
   <div class="desc">
     صَدِّر أرقام الحلقة أو كل المسجد كـ<b>ملف جهات اتصال</b> يُضاف إلى هاتفك، أو نزّل
-    <b>ملف Excel</b> لتعديل الأرقام كلها دفعةً واحدة ثم استوردْه — يحدّث الأرقام الثلاثة وصفاتها وملاحظات كل طالب.
+    <b>ملف Excel</b> لتعديل الأرقام كلها دفعةً واحدة ثم استوردْه — يحدّث الأرقام وصفاتها وملاحظات كل طالب وترتيب أولوية التواصل.
   </div>
 </div>
 
@@ -56,9 +56,9 @@
       <a class="ph-btn ghost" href="{% url 'phones_template' %}">📄 نموذج Excel فارغ</a>
     </div>
     <p style="font-size:12.5px;color:#8a7862;line-height:1.9;margin:0">
-      ملف جهات الاتصال يحتوي كل طالب له رقم (الأساسي والاحتياطيان)، ومعه اسم الحلقة — يُفتح مباشرة
+      ملف جهات الاتصال يحتوي كل طالب له رقم (الأساسي وجميع الاحتياطية)، ومعه اسم الحلقة — يُفتح مباشرة
       في تطبيق الاتصال على الهاتف.<br>
-      جدول Excel هو نفسه القابل للاستيراد: عدّل الأرقام وصفاتها والملاحظات ثم ارفعْه من الأسفل.
+      جدول Excel قابل للاستيراد: عدّل الخانات الثلاث والملاحظات في الورقة الأولى، وأضف أو عدّل الأرقام الإضافية وأولوية الجميع في ورقة «أرقام التواصل». لحذف رقم استخدم شاشة إدارة الأرقام.
     </p>
   </div>
 </div>
@@ -66,7 +66,7 @@
 <div class="panel" style="margin-top:16px">
   <h3>⬆️ استيراد أرقام من Excel</h3>
   <div class="panel-body">
-    <form method="post" enctype="multipart/form-data" autocomplete="off">
+    <form method="post" enctype="multipart/form-data" autocomplete="off" onsubmit="return confirm('هل تريد تأكيد استيراد التغييرات على الأرقام والأولوية والملاحظات؟');">
       {% csrf_token %}
       <div class="field">
         <label>ملف Excel (.xlsx)</label>
@@ -103,7 +103,7 @@
       {% for r in rows %}
       <article class="ph-card">
         <div class="ph-name">{{ r.student.name }}</div>
-        <div class="ph-circle">{{ r.student.circle.name }} · <a href="{% url 'edit_student' r.student.id %}">تعديل الأرقام وصفاتها</a></div>
+        <div class="ph-circle">{{ r.student.circle.name }} · <a href="{% url 'student_contacts' r.student.id %}">إدارة الأرقام والأولوية</a></div>
         {# كل رقم بصفته وزر مراسلة فورية — نفس ترتيب التجربة في التطبيق #}
         {% include 'halaqat/_phone_rows.html' with entries=r.entries only %}
         {% if not r.count %}<div class="ph-num missing">لا يوجد رقم — أضِفه من ملف Excel</div>{% endif %}

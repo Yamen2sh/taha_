@@ -348,6 +348,21 @@ def import_workbook(wb, mode='merge'):
                 return students[(name, circle.id)]
             return students_by_name.get(name)       # طالب انتقل لاحقاً إلى حلقة أخرى
 
+        # ورقة الأرقام الإضافية وترتيبها تعيد ربط معرّفات الملف بالطلاب المستوردين.
+        from .contact_excel import import_contacts_sheet
+        def resolve_contact(source_id, name, circle_name):
+            student = s_by_x.get(source_id)
+            if student is None:
+                return None
+            if name and student.name != name:
+                return None
+            if circle_name and (not student.circle_id or student.circle.name != circle_name):
+                return None
+            return student
+        contact_changes = import_contacts_sheet(wb, resolve_contact, update_extras=False)
+        if contact_changes:
+            results.append(('أرقام التواصل', len(contact_changes)))
+
         # ════════ السبر ════════
         existing = set(Sabr.objects.values_list('student_id', 'date'))
         objs = []

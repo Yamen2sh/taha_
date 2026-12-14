@@ -231,7 +231,7 @@
       <p style="font-size:13px;color:#7a6a55;line-height:1.9;margin:0 0 14px">
         صدّر أرقام حلقة واحدة أو كل المسجد كـ<b>ملف جهات اتصال</b> يُضاف إلى هاتفك،
         أو نزّل <b>ملف Excel</b> لتعديل كل الأرقام ثم ارفعه مرة واحدة لتحديثها.
-        كل طالب له ثلاثة أرقام: الأساسي ثم احتياطي ١ ثم احتياطي ٢ — وواتساب يجرّبها بالترتيب.
+        لكل طالب أرقام متعددة؛ الرقم ذو الأولوية 1 هو الأساسي، ثم يجرّب واتساب الأرقام الاحتياطية بالترتيب.
       </p>
       <a href="{% url 'phones_page' %}" class="btn-primary" style="text-decoration:none;display:block;text-align:center">📇 فتح صفحة الأرقام</a>
     </div>
@@ -345,7 +345,7 @@
         {{ whatsapp_form.message }}
       </div>
       {% if whatsapp_form.errors %}<div class="form-errors">{% for f in whatsapp_form %}{% for e in f.errors %}{{ e }} {% endfor %}{% endfor %}</div>{% endif %}
-      <button type="submit" name="submit_whatsapp_absent" class="btn-primary">إرسال للغائبين</button>
+      <button type="submit" name="submit_whatsapp_absent" class="btn-primary">معاينة المستلمين قبل الإرسال</button>
     </form>
     </div>
   </div>

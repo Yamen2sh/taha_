@@ -61,7 +61,7 @@ def build_full_export_workbook():
     # ملاحظة: هذه **نسخة احتياطية** لا إحصاء، فتُصدَّر كل الصفوف (ومنها المفصولون والمنتظرون)
     # حتى لا تُفقد بيانات عند الاستعادة. عمود «الحالة» يجعل التمييز صريحاً، وكل الأعداد
     # في النظام (والورقة نفسها أعلاه) مبنية على الموجودين فعلاً فقط.
-    students = Student.objects.select_related('circle').order_by('circle__name', 'name')
+    students = Student.objects.select_related('circle').prefetch_related('extra_phones').order_by('circle__name', 'name')
     def _state(s):
         if s.withdrawn_at:
             return 'مفصول'
@@ -84,6 +84,9 @@ def build_full_export_workbook():
             for s in students
         ],
     )
+
+    from .contact_excel import write_contacts_sheet
+    write_contacts_sheet(wb, students)
 
     # ---- الأساتذة ----
     teachers = Teacher.objects.prefetch_related('circles', 'courses').order_by('name')

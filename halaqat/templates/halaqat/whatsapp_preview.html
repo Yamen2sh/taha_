@@ -1,0 +1,22 @@
+{% extends 'halaqat/base.html' %}
+{% block title %}تأكيد مستلمي واتساب{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'admin_panel' %}#whatsapp">→ رجوع دون إرسال</a>
+<div class="panel">
+  <h2>تأكيد مستلمي رسائل الغياب</h2>
+  <p>التاريخ: {{ day|date:'Y-m-d' }}{% if circle %} · الحلقة: {{ circle.name }}{% endif %}</p>
+  <p>أزل علامة الاختيار عن أي طالب لا تريد مراسلته. سيُجرَّب الرقم الأول ثم الأرقام الاحتياطية عند الحاجة.</p>
+  <p style="white-space:pre-wrap">{{ message_text }}</p>
+  <form method="post" action="{% url 'admin_panel' %}">
+    {% csrf_token %}<input type="hidden" name="preview_token" value="{{ token }}">
+    {% for person in people %}
+      <label style="display:block;padding:8px;border-bottom:1px solid #ddd">
+        <input type="checkbox" name="recipients" value="{{ person.id }}" {% if person.can_send %}checked{% else %}disabled{% endif %}>
+        <strong>{{ person.name }}</strong> — {{ person.circle }}
+        {% if person.can_send %}<ul>{% for entry in person.entries %}<li>{{ entry.label|default:'الصفة غير محددة' }}: <span dir="ltr">{{ entry.number }}</span></li>{% endfor %}</ul>{% else %} — لا يوجد رقم صالح للإرسال{% endif %}
+      </label>
+    {% empty %}<p>لا يوجد طلاب غائبون في الاختيار الحالي.</p>{% endfor %}
+    {% if people %}<button type="submit" name="confirm_whatsapp_absent" class="btn-primary">تأكيد وإرسال للمختارين</button>{% endif %}
+  </form>
+</div>
+{% endblock %}

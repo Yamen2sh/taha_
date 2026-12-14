@@ -338,7 +338,7 @@ class WhatsAppAbsentSendTests(_NoWarmup, TestCase):
         self.day = timezone.localdate()
         self.circle = Circle.objects.create(name='حلقة')
         self.no_phone = Student.objects.create(name='بلا رقم', circle=self.circle, phone='-')
-        self.with_phone = Student.objects.create(name='برقم', circle=self.circle, phone='0501234567')
+        self.with_phone = Student.objects.create(name='برقم', circle=self.circle, phone='0942123456')
         for student in (self.no_phone, self.with_phone):
             Attendance.objects.create(student=student, date=self.day, status='absent')
 
@@ -371,25 +371,98 @@ class WhatsAppAbsentSendTests(_NoWarmup, TestCase):
             'submit_whatsapp_absent': '1', 'date': self.day.isoformat(), 'circle': '',
             'message': 'غاب {student_name}'})
 
-    def test_submit_starts_exactly_one_worker(self):
-        with mock.patch('halaqat.views.threading.Thread') as thread_cls:
-            resp = self._post()
-        try:
-            self.assertRedirects(resp, reverse('admin_panel'), fetch_redirect_response=False)
-            thread_cls.return_value.start.assert_called_once()
-            self.assertFalse(views._WHATSAPP_SEND_LOCK.acquire(blocking=False))   # محجوز حتى ينتهي الخيط
-        finally:
-            views._WHATSAPP_SEND_LOCK.release()                                   # الخيط الحقيقي هو من يحرّره
+    def _preview_token(self):
+        response = self._post()
+        self.assertEqual(response.status_code, 200)
+        return response.context['token']
 
-    def test_second_submit_while_sending_is_refused(self):
+    def test_submit_is_preview_only_and_confirmation_queues_selected(self):
+        with mock.patch('halaqat.views.threading.Thread') as thread_cls:
+            token = self._preview_token()
+            thread_cls.assert_not_called()
+            response = self.client.post(reverse('admin_panel'), {
+                'confirm_whatsapp_absent': '1', 'preview_token': token,
+                'recipients': [str(self.with_phone.pk)],
+            })
+        try:
+            self.assertRedirects(response, reverse('admin_panel'), fetch_redirect_response=False)
+            thread_cls.return_value.start.assert_called_once()
+            self.assertEqual(thread_cls.call_args.kwargs['args'][3], [self.with_phone.pk])
+        finally:
+            views._WHATSAPP_SEND_LOCK.release()
+
+    def test_preview_displays_number_and_label_without_sending(self):
+        self.with_phone.phone_label = 'والد الطالب'
+        self.with_phone.save()
+        with mock.patch('halaqat.views.threading.Thread') as worker:
+            response = self._post()
+        self.assertContains(response, self.with_phone.name)
+        self.assertContains(response, 'والد الطالب')
+        self.assertContains(response, self.with_phone.phone)
+        self.assertContains(response, 'name="recipients"')
+        worker.assert_not_called()
+
+    def test_selected_ids_only_are_sent_and_changed_phones_are_skipped(self):
+        selected = Student.objects.create(name='مختار', circle=self.circle, phone='0933333333')
+        Attendance.objects.create(student=selected, date=self.day, status='absent')
+        expected = {'id': selected.pk, 'name': selected.name, 'circle': self.circle.name,
+                    'circle_id': self.circle.pk, 'phones': selected.phones(),
+                    'entries': selected.phone_entries()}
+        with mock.patch('halaqat.views.send_whatsapp_text', return_value=True) as send, \
+             mock.patch('halaqat.views.whatsapp_number_available', return_value=True), \
+             mock.patch('halaqat.views.send_telegram_message'), \
+             mock.patch('halaqat.views.time.sleep'):
+            views._send_whatsapp_absent_messages(self.day, None, 'غاب {student_name}',
+                                                 [selected.pk], {str(selected.pk): expected})
+            send.assert_called_once()
+            self.assertIn('963933333333', send.call_args.args[0])
+            send.reset_mock()
+            selected.phone_label = 'صفة جديدة بعد المعاينة'
+            selected.save()
+            views._send_whatsapp_absent_messages(self.day, None, 'غاب {student_name}',
+                                                 [selected.pk], {str(selected.pk): expected})
+            send.assert_not_called()
+
+    def test_preview_cannot_be_confirmed_twice(self):
+        token = self._preview_token()
+        payload = {'confirm_whatsapp_absent': '1', 'preview_token': token,
+                   'recipients': [str(self.with_phone.pk)]}
+        with mock.patch('halaqat.views.threading.Thread') as worker:
+            self.client.post(reverse('admin_panel'), payload)
+            self.assertEqual(worker.return_value.start.call_count, 1)
+            views._WHATSAPP_SEND_LOCK.release()  # يحاكي انتهاء الخيط
+            self.client.post(reverse('admin_panel'), payload)
+            self.assertEqual(worker.return_value.start.call_count, 1)
+
+    def test_selection_is_rejected_when_sending_is_busy(self):
+        token = self._preview_token()
         views._WHATSAPP_SEND_LOCK.acquire()
         try:
             with mock.patch('halaqat.views.threading.Thread') as thread_cls:
-                resp = self._post()
-            self.assertRedirects(resp, reverse('admin_panel'), fetch_redirect_response=False)
+                response = self.client.post(reverse('admin_panel'), {
+                    'confirm_whatsapp_absent': '1', 'preview_token': token,
+                    'recipients': [str(self.with_phone.pk)],
+                })
+            self.assertRedirects(response, reverse('admin_panel'), fetch_redirect_response=False)
             thread_cls.assert_not_called()
         finally:
             views._WHATSAPP_SEND_LOCK.release()
+
+    def test_changed_number_or_extra_id_cannot_be_confirmed(self):
+        token = self._preview_token()
+        self.with_phone.phone = '0999999999'
+        self.with_phone.save()
+        with mock.patch('halaqat.views.threading.Thread') as thread_cls:
+            self.client.post(reverse('admin_panel'), {
+                'confirm_whatsapp_absent': '1', 'preview_token': token,
+                'recipients': [str(self.with_phone.pk)],
+            })
+            thread_cls.assert_not_called()
+            self.client.post(reverse('admin_panel'), {
+                'confirm_whatsapp_absent': '1', 'preview_token': token,
+                'recipients': ['999999'],
+            })
+            thread_cls.assert_not_called()
 
 
 def _ok_response(args=None):
@@ -1008,3 +1081,27 @@ class WithdrawnExcludedEverywhereTests(TestCase):
         cache_utils.invalidate_stats()
         after = views._stats_context(HttpRequest(), paginate=False)['students_stats']['people']
         self.assertEqual(after, [])
+
+class WhatsAppWakeTests(SimpleTestCase):
+    @override_settings(WAHA_RENDER_URL='https://waha.example', WAHA_API_KEY='test-key')
+    @mock.patch('halaqat.whatsapp_utils.requests.get')
+    def test_wake_is_a_read_only_sessions_request(self, get):
+        from halaqat.whatsapp_utils import wake_whatsapp_service
+        get.return_value.ok = True
+        self.assertTrue(wake_whatsapp_service())
+        self.assertEqual(get.call_args.args[0], 'https://waha.example/api/sessions')
+        self.assertEqual(get.call_args.kwargs['headers']['X-Api-Key'], 'test-key')
+
+    @mock.patch('halaqat.views.connections')
+    @mock.patch('halaqat.views._send_whatsapp_absent_messages')
+    @mock.patch('halaqat.views.time.sleep')
+    @mock.patch('halaqat.views.time.monotonic', side_effect=[10, 25])
+    @mock.patch('halaqat.views.wake_whatsapp_service', return_value=True)
+    def test_worker_waits_from_wake_request_before_sending(self, wake, clock, sleep, send, connections):
+        views._WHATSAPP_SEND_LOCK.acquire()
+        views._queue_whatsapp_absent_messages(timezone.localdate(), None, 'x', [1], {'1': {}})
+        sleep.assert_called_once_with(45)
+        send.assert_called_once()
+        self.assertLess(sleep.call_count, 2)
+        self.assertTrue(views._WHATSAPP_SEND_LOCK.acquire(blocking=False))
+        views._WHATSAPP_SEND_LOCK.release()

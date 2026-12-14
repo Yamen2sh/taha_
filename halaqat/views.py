@@ -23,7 +23,7 @@ from django.views.decorators.http import require_POST
 
 from . import ai_export, ai_query, cache_utils, quran, schema_guard
 from .models import (
-    Teacher, Circle, Student, Attendance, TeacherAttendance,
+    Teacher, Circle, Student, StudentExtraPhone, Attendance, TeacherAttendance,
     Course, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance, Sabr, Recitation, AssistantQuery,
     AISettings,
 )
@@ -32,7 +32,8 @@ from .roles import (TEACHER_GROUP, VIEWER_GROUP, is_viewer, superuser_required,
                     teacher_of, scoped_circles, can_use_circle)
 from .telegram_utils import (send_telegram_message, send_telegram_document_bytes,
                              queue_telegram_line)
-from .whatsapp_utils import normalize_chat_id, send_whatsapp_text, whatsapp_number_available
+from .whatsapp_utils import (normalize_chat_id, send_whatsapp_text, whatsapp_number_available,
+                             wake_whatsapp_service)
 
 
 @login_required
@@ -669,18 +670,23 @@ def delete_teacher(request, pk):
     return redirect('teachers_list')
 
 
-def _send_whatsapp_absent_messages(selected_date, circle, message_template):
+def _send_whatsapp_absent_messages(selected_date, circle, message_template, selected_ids=None, expected_phones=None):
     """
     إرسال رسائل الغياب بشكل متسلسل (يُنفَّذ داخل خيط) مع تأخير بعد كل نجاح.
 
-    الأرقام: لكل طالب حتى ثلاثة أرقام (الأساسي ثم الاحتياطيان). نجرّب الأول، فإن تعذّر
+    الأرقام: لكل طالب أرقام حسب الأولوية. نجرّب الأول، فإن تعذّر
     الإرسال — أو ثبت أن الرقم ليس على واتساب — ننتقل تلقائياً إلى الرقم التالي.
     """
     records = Attendance.objects.filter(date=selected_date, status='absent',
-                                        student__circle__isnull=False)
+                                        student__circle__isnull=False,
+                                        student__withdrawn_at__isnull=True,
+                                        student__parked_at__isnull=True,
+                                        student__waiting_since__isnull=True)
     if circle:
         records = records.filter(student__circle=circle)
-    records = list(records.select_related('student', 'student__circle')
+    if selected_ids is not None:
+        records = records.filter(student_id__in=selected_ids)
+    records = list(records.select_related('student', 'student__circle').prefetch_related('student__extra_phones')
                    .order_by('student__circle__name', 'student__name'))
 
     sent = []            # (الاسم، الرقم الذي نجح)
@@ -691,7 +697,13 @@ def _send_whatsapp_absent_messages(selected_date, circle, message_template):
 
     for index, record in enumerate(records):
         student = record.student
-        phones = student.phones()          # الأساسي ثم الاحتياطيان (بلا تكرار، وبلا «-»)
+        phones = student.phones()          # الأساسي ثم الأرقام الاحتياطية بالترتيب
+        expected = expected_phones.get(str(student.pk)) if expected_phones is not None else None
+        if expected_phones is not None and (not expected or phones != expected['phones']
+                or student.name != expected['name'] or student.circle_id != expected['circle_id']
+                or student.phone_entries() != expected['entries']):
+            skipped_names.append(f'{student.name} (تغيرت بيانات التواصل بعد التأكيد)')
+            continue
         if not phones:
             skipped_names.append(student.name)          # «-» = رقم ناقص لا فشل
             continue
@@ -747,10 +759,17 @@ def _send_whatsapp_absent_messages(selected_date, circle, message_template):
 _WHATSAPP_SEND_LOCK = threading.Lock()      # عملية إرسال واحدة في وقت واحد (يمنع تكرار الرسائل لأولياء الأمور)
 
 
-def _queue_whatsapp_absent_messages(selected_date, circle, message_template):
+def _queue_whatsapp_absent_messages(selected_date, circle, message_template, selected_ids=None, expected_phones=None):
     """مدخل الخيط: ينفّذ الإرسال، ويحرّر القفل ويُغلق اتصالات قاعدة البيانات حتى عند الفشل."""
     try:
-        _send_whatsapp_absent_messages(selected_date, circle, message_template)
+        start = time.monotonic()
+        if wake_whatsapp_service():
+            # مهلة إيقاظ تبدأ من أول طلب، دون تأخير طلب الويب نفسه.
+            time.sleep(max(0, 60 - (time.monotonic() - start)))
+        if selected_ids is None:
+            _send_whatsapp_absent_messages(selected_date, circle, message_template)
+        else:
+            _send_whatsapp_absent_messages(selected_date, circle, message_template, selected_ids, expected_phones)
     except Exception:                               # noqa: BLE001 — الخيط لا يملك من يلتقط خطأه
         logging.getLogger(__name__).exception('فشل إرسال رسائل الغياب عبر واتساب')
         try:
@@ -814,27 +833,89 @@ def admin_panel(request):
                 _log_admin_action(request, f'👁 إنشاء حساب مشاهد: {user.username}')
                 return redirect('admin_panel')
         elif 'submit_whatsapp_absent' in request.POST:
+            # الخطوة الأولى معاينة فقط؛ لا يُرسل أي طلب واتساب هنا.
+            from django.core import signing
             whatsapp_form = WhatsAppAbsentForm(request.POST)
             if whatsapp_form.is_valid():
-                selected_date = whatsapp_form.cleaned_data['date']
+                day = whatsapp_form.cleaned_data['date']
                 circle = whatsapp_form.cleaned_data['circle']
-                message_template = whatsapp_form.cleaned_data['message']
-
-                if not _WHATSAPP_SEND_LOCK.acquire(blocking=False):
-                    messages.warning(request, 'هناك عملية إرسال رسائل جارية الآن؛ انتظر حتى يصلك ملخصها في التلغرام ثم أعد المحاولة.')
+                allowed = [c['id'] for c in scoped_circles(request.user, cache_utils.circles())]
+                if circle and circle.id not in allowed:
+                    messages.error(request, 'لا تملك صلاحية إرسال رسائل هذه الحلقة.')
                     return redirect('admin_panel')
-                try:
-                    threading.Thread(
-                        target=_queue_whatsapp_absent_messages,
-                        args=(selected_date, circle, message_template),
-                        daemon=True,
-                    ).start()
-                except Exception:
-                    _WHATSAPP_SEND_LOCK.release()
-                    raise
-
-                messages.success(request, 'تم بدء إرسال الرسائل للغائبين بشكل متسلسل في الخلفية. سيتم إرسال ملخص النتيجة إلى التلغرام عند الانتهاء.')
+                records = Attendance.objects.filter(
+                    date=day, status='absent', student__circle_id__in=allowed,
+                    student__withdrawn_at__isnull=True, student__parked_at__isnull=True,
+                    student__waiting_since__isnull=True,
+                ).select_related('student', 'student__circle').prefetch_related('student__extra_phones').order_by('student__circle__name', 'student__name', 'student_id')
+                if circle:
+                    records = records.filter(student__circle=circle)
+                people = [{'id': r.student_id, 'name': r.student.name,
+                           'circle': r.student.circle.name, 'circle_id': r.student.circle_id,
+                           'phones': r.student.phones(), 'entries': r.student.phone_entries(),
+                           'can_send': any(normalize_chat_id(p) for p in r.student.phones())}
+                          for r in records]
+                import secrets
+                data = {'user': request.user.pk, 'date': day.isoformat(),
+                        'circle': circle.pk if circle else None,
+                        'message': whatsapp_form.cleaned_data['message'],
+                        'people': people, 'nonce': secrets.token_hex(24)}
+                return render(request, 'halaqat/whatsapp_preview.html', {
+                    'people': people, 'day': day, 'circle': circle,
+                    'message_text': data['message'],
+                    'token': signing.dumps(data, salt='whatsapp-preview', compress=True),
+                })
+        elif 'confirm_whatsapp_absent' in request.POST:
+            from django.core import signing
+            from django.core.cache import cache
+            try:
+                data = signing.loads(request.POST.get('preview_token', ''), salt='whatsapp-preview', max_age=1800)
+                if data['user'] != request.user.pk:
+                    raise ValueError('wrong user')
+                day = datetime.date.fromisoformat(data['date'])
+                selected = {int(pk) for pk in request.POST.getlist('recipients')}
+                candidates = {int(p['id']): p for p in data['people']}
+                if not selected or not selected.issubset(candidates):
+                    raise ValueError('invalid recipients')
+                allowed = {c['id'] for c in scoped_circles(request.user, cache_utils.circles())}
+                circle = Circle.objects.filter(pk=data['circle']).first() if data['circle'] else None
+                if data['circle'] and (not circle or circle.pk not in allowed):
+                    raise ValueError('circle no longer allowed')
+                records = Attendance.objects.filter(
+                    date=day, status='absent', student_id__in=selected,
+                    student__circle_id__in=allowed, student__withdrawn_at__isnull=True,
+                    student__parked_at__isnull=True, student__waiting_since__isnull=True,
+                ).select_related('student', 'student__circle').prefetch_related('student__extra_phones')
+                current = {r.student_id: r.student for r in records}
+                if set(current) != selected or any(
+                    not candidates[pk]['can_send'] or current[pk].phones() != candidates[pk]['phones']
+                    or current[pk].phone_entries() != candidates[pk]['entries']
+                    or current[pk].name != candidates[pk]['name']
+                    or current[pk].circle_id != candidates[pk]['circle_id'] for pk in selected
+                ):
+                    raise ValueError('recipients changed')
+            except (signing.BadSignature, ValueError, TypeError, KeyError, OverflowError):
+                messages.error(request, 'انتهت المعاينة أو تغيرت بيانات المستلمين؛ أعد المعاينة قبل الإرسال.')
                 return redirect('admin_panel')
+            if not _WHATSAPP_SEND_LOCK.acquire(blocking=False):
+                messages.warning(request, 'هناك عملية إرسال جارية؛ انتظر حتى تنتهي.')
+                return redirect('admin_panel')
+            key = 'wa-preview-used:' + data['nonce']
+            try:
+                if not cache.add(key, 'used', timeout=1800):
+                    _WHATSAPP_SEND_LOCK.release()
+                    messages.warning(request, 'سبق تأكيد هذه المعاينة؛ أنشئ معاينة جديدة.')
+                    return redirect('admin_panel')
+                threading.Thread(target=_queue_whatsapp_absent_messages,
+                                 args=(day, circle, data['message'], sorted(selected),
+                                       {str(pk): candidates[pk] for pk in selected}),
+                                 daemon=True).start()
+            except Exception:
+                cache.delete(key)
+                _WHATSAPP_SEND_LOCK.release()
+                raise
+            messages.success(request, 'تم تأكيد المستلمين. ستُوقظ خدمة واتساب ثم يبدأ الإرسال بعد دقيقة تقريباً.')
+            return redirect('admin_panel')
 
     context = {
         'circle_form': circle_form,
@@ -892,10 +973,21 @@ def edit_circle(request, pk):
 @login_required
 def edit_student(request, pk):
     student = get_object_or_404(Student, pk=pk)
+    if teacher_of(request.user) is not None and not can_use_circle(request.user, student.circle_id):
+        from django.http import HttpResponseForbidden
+        return HttpResponseForbidden('ليس لديك صلاحية تعديل بيانات هذا الطالب.')
     if request.method == 'POST':
+        before = [(e['key'], e['number'], e['label']) for e in student.phone_entries()]
         form = StudentForm(request.POST, instance=student)
         if form.is_valid():
             form.save()
+            after = [(e['key'], e['number'], e['label']) for e in student.phone_entries()]
+            if before != after:
+                before_set, after_set = set(before), set(after)
+                removed = '، '.join(f'{n} ({lab or "بلا صفة"})' for key, n, lab in before if (key, n, lab) not in after_set)
+                added = '، '.join(f'{n} ({lab or "بلا صفة"})' for key, n, lab in after if (key, n, lab) not in before_set)
+                queue_telegram_line(f'📞 {student.name}: حذف/قبل: {removed or "—"} ؛ إضافة/بعد: {added or "—"}',
+                                    who=request.user.get_username())
             messages.success(request, 'تم تحديث بيانات الطالب بنجاح.')
             _log_admin_action(request, f'✏️ تعديل طالب: {student.name}')
             return redirect('admin_panel')
@@ -908,6 +1000,151 @@ def edit_student(request, pk):
         'active_nav': 'admin',
     }
     return render(request, 'halaqat/edit_student.html', context)
+
+
+@login_required
+def student_contacts(request, pk):
+    """إدارة كل أرقام الطالب وتأكيد أي تغيير قبل حفظه وتنبيه تلغرام."""
+    from django.core import signing
+    from django.core.cache import cache
+    from django.http import HttpResponseForbidden
+    from .whatsapp_utils import wa_number
+    import secrets
+
+    student = get_object_or_404(Student.objects.select_related('circle'), pk=pk)
+    if teacher_of(request.user) is not None and not can_use_circle(request.user, student.circle_id):
+        return HttpResponseForbidden('ليس لديك صلاحية تعديل أرقام هذا الطالب.')
+
+    if request.method == 'POST' and 'preview' in request.POST:
+        action = request.POST.get('action', '')
+        entries = student.phone_entries()
+        entry_map = {e['key']: e for e in entries}
+        try:
+            data = {'student': student.pk, 'user': request.user.pk, 'action': action,
+                    'entries': entries, 'nonce': secrets.token_hex(24)}
+            if action == 'add':
+                number = (request.POST.get('number') or '').strip()
+                label = (request.POST.get('label') or '').strip()
+                if len(number) > 20 or len(label) > 40 or not wa_number(number):
+                    raise ValueError('أدخل رقماً صحيحاً وصفة لا تزيد عن 40 حرفاً.')
+                priority = int(request.POST.get('priority') or len(entries) + 1)
+                if not 1 <= priority <= len(entries) + 1:
+                    raise ValueError('أولوية الرقم خارج النطاق.')
+                if any(wa_number(e['number']) == wa_number(number) for e in entries):
+                    raise ValueError('هذا الرقم موجود لهذا الطالب بالفعل.')
+                data.update(number=number, label=label, priority=priority)
+                description = f'إضافة الرقم {number} ({label or "الصفة غير محددة"}) بالأولوية {priority}'
+            elif action in ('delete', 'move', 'edit'):
+                key = request.POST.get('key', '')
+                if key not in entry_map:
+                    raise ValueError('الرقم غير موجود أو تغيّر؛ حدّث الصفحة.')
+                data['key'] = key
+                entry = entry_map[key]
+                if action == 'delete':
+                    description = f'حذف الرقم {entry["number"]} ({entry["label"] or "الصفة غير محددة"})'
+                elif action == 'edit':
+                    number = (request.POST.get('number') or '').strip()
+                    label = (request.POST.get('label') or '').strip()
+                    if len(number) > 20 or len(label) > 40 or not wa_number(number):
+                        raise ValueError('أدخل رقماً صحيحاً وصفة لا تزيد عن 40 حرفاً.')
+                    if any(e['key'] != key and wa_number(e['number']) == wa_number(number) for e in entries):
+                        raise ValueError('هذا الرقم موجود لهذا الطالب بالفعل.')
+                    data.update(number=number, label=label)
+                    description = f'تعديل {entry["number"]} ({entry["label"] or "الصفة غير محددة"}) إلى {number} ({label or "الصفة غير محددة"})'
+                else:
+                    priority = int(request.POST.get('priority') or '')
+                    if not 1 <= priority <= len(entries):
+                        raise ValueError('أولوية الرقم خارج النطاق.')
+                    data['priority'] = priority
+                    description = f'تغيير أولوية الرقم {entry["number"]} إلى {priority}'
+            else:
+                raise ValueError('عملية غير معروفة.')
+        except (ValueError, TypeError) as exc:
+            messages.error(request, str(exc))
+            return redirect('student_contacts', pk=pk)
+        return render(request, 'halaqat/contact_confirm.html', {
+            'student': student, 'description': description,
+            'token': signing.dumps(data, salt='student-contact-change', compress=True),
+        })
+
+    if request.method == 'POST' and 'confirm' in request.POST:
+        try:
+            data = signing.loads(request.POST.get('token', ''), salt='student-contact-change', max_age=1800)
+            if data['student'] != pk or data['user'] != request.user.pk:
+                raise ValueError('التأكيد غير صالح.')
+            with transaction.atomic():
+                student = Student.objects.select_for_update().get(pk=pk)
+                if teacher_of(request.user) is not None and not can_use_circle(request.user, student.circle_id):
+                    raise ValueError('لم تعد تملك صلاحية تعديل أرقام الطالب.')
+                entries = student.phone_entries()
+                if entries != data['entries']:
+                    raise ValueError('تغيّرت الأرقام منذ المعاينة؛ أعد العملية.')
+                cache_key = 'contact-change:' + data['nonce']
+                if not cache.add(cache_key, 'used', timeout=1800):
+                    raise ValueError('سبق تأكيد هذه العملية.')
+                keys = [e['key'] for e in entries]
+                action = data['action']
+                if action == 'add':
+                    extra = StudentExtraPhone.objects.create(student=student, number=data['number'], label=data['label'])
+                    key = f'extra:{extra.pk}'
+                    keys.insert(data['priority'] - 1, key)
+                    detail = f'إضافة {extra.number} ({extra.label or "الصفة غير محددة"}) بأولوية {data["priority"]}'
+                    changed_fields = []
+                elif action == 'delete':
+                    key = data['key']
+                    entry = next(e for e in entries if e['key'] == key)
+                    keys.remove(key)
+                    changed_fields = []
+                    if key.startswith('extra:'):
+                        deleted, _ = StudentExtraPhone.objects.filter(student=student, pk=int(key[6:])).delete()
+                        if not deleted:
+                            raise ValueError('الرقم لم يعد موجوداً.')
+                    else:
+                        number_field, label_field = {'primary': ('phone', 'phone_label'),
+                            'alt1': ('phone_alt1', 'phone_alt1_label'),
+                            'alt2': ('phone_alt2', 'phone_alt2_label')}[key]
+                        setattr(student, number_field, '')
+                        setattr(student, label_field, '')
+                        changed_fields = [number_field, label_field]
+                    detail = f'حذف {entry["number"]} ({entry["label"] or "الصفة غير محددة"})'
+                elif action == 'edit':
+                    key = data['key']
+                    entry = next(e for e in entries if e['key'] == key)
+                    if key.startswith('extra:'):
+                        updated = StudentExtraPhone.objects.filter(student=student, pk=int(key[6:])).update(number=data['number'], label=data['label'])
+                        if not updated:
+                            raise ValueError('الرقم لم يعد موجوداً.')
+                        changed_fields = []
+                    else:
+                        number_field, label_field = {'primary': ('phone', 'phone_label'),
+                            'alt1': ('phone_alt1', 'phone_alt1_label'),
+                            'alt2': ('phone_alt2', 'phone_alt2_label')}[key]
+                        setattr(student, number_field, data['number'])
+                        setattr(student, label_field, data['label'])
+                        changed_fields = [number_field, label_field]
+                    detail = f'تعديل {entry["number"]} ({entry["label"] or "الصفة غير محددة"}) إلى {data["number"]} ({data["label"] or "الصفة غير محددة"})'
+                elif action == 'move':
+                    key = data['key']
+                    entry = next(e for e in entries if e['key'] == key)
+                    keys.remove(key)
+                    keys.insert(data['priority'] - 1, key)
+                    detail = f'تغيير أولوية {entry["number"]} إلى {data["priority"]}'
+                    changed_fields = []
+                else:
+                    raise ValueError('عملية غير معروفة.')
+                student.phone_order = keys
+                student.save(update_fields=changed_fields + ['phone_order', 'updated_at'])
+                name, who = student.name, request.user.get_username()
+                transaction.on_commit(lambda: queue_telegram_line(f'📞 {name}: {detail}', who=who))
+            messages.success(request, 'حُفظ التغيير. سيُرسل إشعار تلغرام إذا كانت الخدمة مهيأة.')
+            return redirect('student_contacts', pk=pk)
+        except (signing.BadSignature, ValueError, TypeError, KeyError, StopIteration, Student.DoesNotExist):
+            messages.error(request, 'تعذر التأكيد أو تغيرت بيانات الطالب؛ أعد العملية.')
+            return redirect('student_contacts', pk=pk)
+
+    if request.method == 'POST':
+        return HttpResponse('طلب غير صالح', status=400)
+    return render(request, 'halaqat/student_contacts.html', {'student': student, 'entries': student.phone_entries()})
 
 
 @login_required
@@ -1543,6 +1780,10 @@ def send_all_data_telegram(request):
                             timezone.localtime(s.joined_at).date().isoformat(),
                             s.birth_date.year if s.birth_date else '—',
                             s.id, s.circle_id, s.phone_label, s.phone_alt1_label, s.phone_alt2_label])
+
+    # نسخة دقيقة لكل الأرقام وترتيب أولويتها، بما فيها الأرقام الإضافية.
+    from .contact_excel import write_contacts_sheet
+    write_contacts_sheet(wb, Student.objects.in_circles().select_related('circle').prefetch_related('extra_phones'))
 
     # ── ورقة 4: سجل حضور الحلقات ─────────────────────────────
     ws_att = wb.create_sheet('حضور الحلقات')
@@ -4089,7 +4330,7 @@ def withdrawn_students_page(request):
         })
 
     # قائمة الانتظار: مسجَّلون بكل بياناتهم، بلا حلقة، ولا سجلات حضور/غياب لهم.
-    waiting_qs = Student.objects.waiting().order_by('waiting_since', 'name')
+    waiting_qs = Student.objects.waiting().prefetch_related('extra_phones').order_by('waiting_since', 'name')
     if q:
         waiting_qs = waiting_qs.filter(name__icontains=q)
     waiting_rows = [{'student': w,
@@ -4478,7 +4719,7 @@ def _phone_targets(request):
     تُستخدم في التصدير كله، فلا يخرج رقم طالب مفصول أو في قائمة الانتظار.
     """
     circle_id = _pk_or_none(request.GET.get('circle'))
-    qs = Student.objects.in_circles().select_related('circle')
+    qs = Student.objects.in_circles().select_related('circle').prefetch_related('extra_phones')
     circle = None
     if circle_id:
         circle = Circle.objects.filter(pk=circle_id).first()
@@ -4502,7 +4743,7 @@ PHONE_XLSX_FIELDS = (
 def phones_page(request):
     """صفحة «أرقام الطلاب»: تصدير جهات اتصال (vCard/CSV) واستيراد/تصدير Excel لتعديل الأرقام جملةً."""
     circles = scoped_circles(request.user, cache_utils.circles())
-    students = (Student.objects.in_circles().select_related('circle')
+    students = (Student.objects.in_circles().select_related('circle').prefetch_related('extra_phones')
                 .filter(circle_id__in=[c['id'] for c in circles] or [-1])
                 .order_by('circle__display_order', 'circle__name', 'name'))
     import_count = 0
@@ -4514,6 +4755,10 @@ def phones_page(request):
         else:
             try:
                 import_report, import_count = _import_phones_xlsx(upload, [c['id'] for c in circles])
+                for updated_student in Student.objects.filter(pk__in=import_report['changed_ids']).prefetch_related('extra_phones'):
+                    phones_summary = '، '.join(f'{e["number"]} ({e["label"] or "بلا صفة"})' for e in updated_student.phone_entries())
+                    queue_telegram_line(f'📞 تحديث أرقام {updated_student.name} من Excel: {phones_summary or "لا أرقام"}',
+                                        who=request.user.get_username())
                 messages.success(request, f'تم تحديث أرقام {import_count} طالباً.')
                 _log_admin_action(request, f'📥 استيراد أرقام الطلاب: {import_count} طالب')
             except Exception as exc:                     # noqa: BLE001 — رسالة واضحة للمستخدم
@@ -4581,7 +4826,7 @@ def _import_phones_xlsx(upload, allowed_circle_ids):
     for s in targets:
         by_name.setdefault(s.name, []).append(s)
 
-    updated, skipped, not_found = 0, 0, []
+    updated_ids, skipped, not_found = set(), 0, []
     report = []
     rows = list(ws.iter_rows(values_only=True))
     for n, row in enumerate(rows[1:], start=2):
@@ -4626,13 +4871,25 @@ def _import_phones_xlsx(upload, allowed_circle_ids):
                 fields.append(field)
         if fields:
             student.save(update_fields=fields + ['updated_at'])
-            updated += 1
+            updated_ids.add(student.pk)
             report.append(f'{student.name}: {", ".join(fields)}')
         else:
             skipped += 1
 
+    from .contact_excel import import_contacts_sheet
+    def resolve_contact(sid, name, circle_name):
+        student = by_id.get(sid)
+        if not student or (name and student.name != name) or (circle_name and student.circle.name != circle_name):
+            return None
+        return student
+    contact_changes = import_contacts_sheet(wb, resolve_contact, update_extras=True)
+    if contact_changes:
+        updated_ids.update(contact_changes)
+        report.append(f'طلاب بتغييرات الأرقام الإضافية أو الأولوية: {len(contact_changes)}')
     wb.close()
-    return {'updated': updated, 'skipped': skipped, 'not_found': not_found, 'lines': report[:50]}, updated
+    updated = len(updated_ids)
+    return {'updated': updated, 'skipped': skipped, 'not_found': not_found,
+            'lines': report[:50], 'changed_ids': list(updated_ids)}, updated
 
 
 @login_required
@@ -4686,6 +4943,8 @@ def phones_export(request, fmt):
             ws.append([s.id, s.name, s.circle.name if s.circle_id else 'بلا حلقة',
                        s.phone, s.phone_alt1, s.phone_alt2, s.notes,
                        s.phone_label, s.phone_alt1_label, s.phone_alt2_label])
+        from .contact_excel import write_contacts_sheet
+        write_contacts_sheet(wb, students)
         for col, width in zip('ABCDEFGHIJ', (10, 30, 24, 20, 18, 18, 26, 22, 22, 22)):
             ws.column_dimensions[col].width = width
         ws.freeze_panes = 'A2'
@@ -4711,6 +4970,8 @@ def phones_template(request):
     ws.title = 'أرقام الطلاب'
     ws.sheet_view.rightToLeft = True
     ws.append(PHONE_XLSX_HEADERS)
+    from .contact_excel import write_contacts_sheet
+    write_contacts_sheet(wb, [])
     for c in ws[1]:
         c.font = Font(bold=True)
         c.fill = PatternFill('solid', fgColor='EDE3D2')

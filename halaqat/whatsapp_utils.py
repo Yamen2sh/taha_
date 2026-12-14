@@ -67,6 +67,23 @@ def display_phone(phone):
     return number
 
 
+def wake_whatsapp_service():
+    """طلب قراءة فقط لإيقاظ خدمة WAHA قبل بدء طابور الرسائل."""
+    if not _is_configured():
+        return False
+    try:
+        response = requests.get(
+            f"{settings.WAHA_RENDER_URL.rstrip('/')}/api/sessions",
+            headers={'X-Api-Key': settings.WAHA_API_KEY}, timeout=REQUEST_TIMEOUT,
+        )
+        if not response.ok:
+            logger.warning('WhatsApp wake-up returned HTTP %s', response.status_code)
+        return True  # ننتظر حتى لو فشل الطلب؛ قد يكون الخادم يبدأ الآن.
+    except requests.RequestException as exc:
+        logger.warning('WhatsApp wake-up request failed: %s', exc)
+        return True
+
+
 def send_whatsapp_text(chat_id, text):
     if not _is_configured():
         logger.warning('WhatsApp not configured - ignored message for %s', chat_id)
