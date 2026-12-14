@@ -9,7 +9,7 @@
   <div class="desc">يمكنك تعديل بيانات الطالب وأرقامه وصفة صاحب كل رقم وملاحظاته</div>
 </div>
 
-<p><a href="{% url 'student_contacts' student.id %}">📞 إدارة جميع الأرقام وأولوية واتساب</a></p>
+<p><a href="{% url 'student_contacts' student.id %}" data-contact-modal>📞 إدارة جميع الأرقام وأولوية واتساب</a></p>
 <div class="panel" style="max-width:480px;">
   <form method="post" onsubmit="return confirm('سيتم حفظ هذه التعديلات على بيانات الطالب. هل أنت متأكد؟');">
     {% csrf_token %}

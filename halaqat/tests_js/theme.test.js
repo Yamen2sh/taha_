@@ -6,9 +6,10 @@ const vm = require('node:vm');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../static/halaqat/js/theme.js'), 'utf8');
 
-function setup({initial = null, systemDark = false, blocked = false} = {}) {
+function setup({initial = null, initialPalette = null, systemDark = false, blocked = false} = {}) {
   const attrs = {}, buttonAttrs = {}, handlers = {}, windowHandlers = {};
-  let stored = initial, mediaHandler, clicked;
+  let stored = initial, storedPalette = initialPalette, mediaHandler, clicked, changed;
+  const select = {value: '', addEventListener: (name, fn) => { if (name === 'change') changed = fn; }};
   const icon = {textContent: ''};
   const button = {
     setAttribute: (name, value) => { buttonAttrs[name] = value; },
@@ -20,19 +21,22 @@ function setup({initial = null, systemDark = false, blocked = false} = {}) {
   const document = {
     documentElement: {setAttribute: (k, v) => { attrs[k] = v; }, getAttribute: k => attrs[k]},
     getElementById: () => meta,
-    querySelectorAll: () => [button],
+    querySelectorAll: selector => selector === '[data-palette-select]' ? [select] : [button],
     addEventListener: (name, fn) => { handlers[name] = fn; },
   };
   const window = {matchMedia: () => media, addEventListener: (name, fn) => { windowHandlers[name] = fn; }};
   const localStorage = {
-    getItem: () => { if (blocked) throw Error('blocked'); return stored; },
-    setItem: (_, value) => { if (blocked) throw Error('blocked'); stored = value; },
+    getItem: key => { if (blocked) throw Error('blocked'); return key === 'taha-palette' ? storedPalette : stored; },
+    setItem: (key, value) => { if (blocked) throw Error('blocked'); if (key === 'taha-palette') storedPalette = value; else stored = value; },
   };
   vm.runInNewContext(source, {document, window, localStorage});
   handlers.DOMContentLoaded();
   return {attrs, buttonAttrs, icon, meta, media, click: () => clicked(),
     system: dark => { media.matches = dark; mediaHandler({matches: dark}); },
     storage: value => windowHandlers.storage({key:'taha-theme', newValue:value}),
+    storagePalette: value => windowHandlers.storage({key:'taha-palette', newValue:value}),
+    choosePalette: value => { select.value = value; changed(); },
+    get storedPalette() { return storedPalette; },
     get stored() { return stored; }};
 }
 
@@ -66,4 +70,28 @@ test('يعمل التبديل حتى لو كان التخزين المحلي م�
   t.click();
   assert.equal(t.attrs['data-theme'], 'dark');
   assert.equal(t.buttonAttrs['aria-label'], 'تفعيل الوضع النهاري');
+});
+
+
+test('اختيار اللون يحفظ مستقلاً عن الوضع الليلي ويُزامن التبويبات', () => {
+  const t = setup({initialPalette:'purple', systemDark:true});
+  assert.equal(t.attrs['data-palette'], 'purple');
+  assert.equal(t.attrs['data-theme'], 'dark');
+  t.choosePalette('green');
+  assert.equal(t.attrs['data-palette'], 'green');
+  assert.equal(t.storedPalette, 'green');
+  t.click();
+  assert.equal(t.attrs['data-theme'], 'light');
+  assert.equal(t.attrs['data-palette'], 'green');
+  t.storagePalette('brown');
+  assert.equal(t.attrs['data-palette'], 'brown');
+  t.storagePalette('invalid');
+  assert.equal(t.attrs['data-palette'], 'navy');
+  assert.equal(setup({initialPalette:'green'}).attrs['data-palette'], 'green');
+});
+
+test('يمكن تغيير اللون عند حظر التخزين', () => {
+  const t = setup({blocked:true});
+  t.choosePalette('purple');
+  assert.equal(t.attrs['data-palette'], 'purple');
 });
