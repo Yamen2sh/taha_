@@ -2,7 +2,7 @@
 {% block title %}تعديل الطالب - مسجد طه{% endblock %}
 {% block content %}
 
-<a href="{% url 'admin_panel' %}" class="back-link">→ رجوع للوحة التحكم</a>
+{% if is_teacher_account %}<a href="{% url 'student_profile' student.id %}" class="back-link">→ رجوع لملف الطالب</a>{% else %}<a href="{% url 'admin_panel' %}" class="back-link">→ رجوع للوحة التحكم</a>{% endif %}
 
 <div class="page-header">
   <h2>تعديل بيانات: {{ student.name }}</h2>
@@ -20,6 +20,7 @@
     <div class="field">
       <label for="{{ form.circle.id_for_label }}">الحلقة</label>
       {{ form.circle }}
+      {% if is_teacher_account %}<small>نقل الطالب بين الحلقات متاح للإدارة فقط.</small>{% endif %}
     </div>
     <div class="field">
       <label for="{{ form.birth_date.id_for_label }}">سنة الميلاد (اختياري — لحساب العمر)</label>

@@ -271,7 +271,8 @@ class StatsAPIView(_Scoped):
     def _meta(self, request):
         today = timezone.localdate()
         circles = [{'id': c.id, 'name': c.name} for c in self.scoped_circles()]
-        first = views._first_record_date() or today
+        allowed = self.allowed()
+        first = views._first_record_date(sorted(allowed) if allowed is not None else None) or today
         return Response({
             'today': today.isoformat(),
             'first_record': first.isoformat(),
