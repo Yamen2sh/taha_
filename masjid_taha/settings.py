@@ -140,6 +140,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'halaqat',
     'rest_framework',          # واجهة REST للأستاذ (halaqat/api)
+    'drf_spectacular_sidecar',  # ملفات Swagger المحلية دون CDN خارجي
 ]
 
 REST_FRAMEWORK = {

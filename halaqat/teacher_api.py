@@ -809,7 +809,7 @@ def recitation_delete(request, auth):
     rec = Recitation.objects.select_related('student').filter(pk=rec_id).first()
     if rec is None:
         return _err('سجل التسميع غير موجود.', status=404)
-    if rec.student.circle_id and not auth.can_use(rec.student.circle_id):
+    if not rec.student.circle_id or not auth.can_use(rec.student.circle_id):
         return _err('هذا السجل ليس في حلقاتك.', status=403)
 
     # نحذف الشقّين معاً. لا نُصفّر `pair_sibling` قبل الحذف: الحذف بـ on_delete=SET_NULL

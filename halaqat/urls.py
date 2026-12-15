@@ -1,6 +1,6 @@
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
-from . import teacher_api, views
+from . import api_docs, teacher_api, views
 
 urlpatterns = [
     path('', auth_views.LoginView.as_view(template_name='registration/login.html', redirect_authenticated_user=True), name='login'),
@@ -114,6 +114,9 @@ urlpatterns = [
     path('recitation/student/<int:student_id>/add/', views.recitation_add, name='recitation_add'),
     path('recitation/<int:rec_id>/update/', views.recitation_update, name='recitation_update'),
     path('recitation/<int:rec_id>/delete/', views.recitation_delete, name='recitation_delete'),
+
+    path('api/docs/', api_docs.swagger_ui, name='swagger_ui'),
+    path('api/docs/openapi.json', api_docs.openapi_schema, name='openapi_schema'),
 
     # ── واجهة REST للأستاذ (تطبيق مستقل: صفحة الحلقة + إحصاءاته) ──
     path('api/v1/teacher/', include('halaqat.api.urls')),

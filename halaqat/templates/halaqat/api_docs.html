@@ -1,0 +1,20 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>توثيق API — مسجد طه</title>
+  <link rel="stylesheet" href="{% static 'drf_spectacular_sidecar/swagger-ui-dist/swagger-ui.css' %}">
+  <style>body{margin:0;background:#fafafa;font-family:Arial,sans-serif}.api-banner{padding:1rem 1.5rem;background:#173b56;color:white;line-height:1.7}.api-banner a{color:#fff}.api-banner p{margin:.3rem 0}.swagger-ui{direction:ltr}</style>
+</head>
+<body>
+  <header class="api-banner"><a href="{% url 'home' %}">← العودة للموقع</a><h1>توثيق واجهة البرمجة</h1>
+    <p>طلبات التجربة تُنفَّذ على قاعدة البيانات الفعلية، ومنها الحفظ والحذف.</p>
+    <p>للتطبيق: نفّذ login ثم انسخ token واضغط Authorize. واجهة الجلسة تستخدم دخول الموقع لا التوكن.</p>
+  </header>
+  <div id="swagger-ui" data-schema-url="{% url 'openapi_schema' %}"></div>
+  <script src="{% static 'drf_spectacular_sidecar/swagger-ui-dist/swagger-ui-bundle.js' %}"></script>
+  <script src="{% static 'halaqat/js/api_docs.js' %}"></script>
+</body>
+</html>

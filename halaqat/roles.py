@@ -176,6 +176,7 @@ _NAV_MORE = [
     ('phones_page', 'phones', '📇', 'أرقام الطلاب'),
     ('teachers_list', 'teachers', '👨‍🏫', 'الأساتذة'),
     ('stats_page', 'stats', '📊', 'الإحصائيات'),
+    ('swagger_ui', 'api_docs', '🔌', 'توثيق API'),
     ('admin_panel', 'admin', '⚙️', 'لوحة التحكم'),
     ('developer_page', 'developer', '🛠', 'المطور'),
     ('help_page', 'help', '❓', 'كيفية الاستخدام'),
