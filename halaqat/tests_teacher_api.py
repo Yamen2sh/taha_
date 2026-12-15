@@ -680,3 +680,13 @@ class PhoneNormalizationTests(TestCase):
         self.assertEqual(entries[1]['wa'], '963942123456')
         self.assertEqual(entries[2]['wa'], '')
         self.assertTrue(all(e['wa'] == '963942123456' for e in entries[:2]))
+
+
+class DetachedRecitationPermissionTests(AppBase):
+    def test_cannot_delete_recitation_of_student_without_circle(self):
+        rec = Recitation.objects.create(student=self.s_other, date=self.today, from_page=1, to_page=1)
+        self.s_other.circle = None
+        self.s_other.save(update_fields=['circle'])
+        response = self.post_json(REC_DELETE, {'id': rec.pk}, token=self.token_a())
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(Recitation.objects.filter(pk=rec.pk).exists())
