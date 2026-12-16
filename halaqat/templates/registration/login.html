@@ -11,7 +11,7 @@
     <p>الدخول مخصص لمشرف المسجد فقط</p>
 
     {% if form.errors %}
-      <div class="form-errors">اسم المستخدم أو كلمة المرور غير صحيحة</div>
+      <div class="form-errors">{% if form.non_field_errors and request.method == "POST" %}{{ form.non_field_errors.0 }}{% else %}اسم المستخدم أو كلمة المرور غير صحيحة{% endif %}</div>
     {% endif %}
 
     <form method="post">
@@ -31,4 +31,5 @@
     <div class="login-hint">حساب اداري</div>
   </div>
 </div>
+<script>try { localStorage.removeItem('taha_students_index_v2'); } catch (e) { /* تجاهل */ }</script>
 {% endblock %}

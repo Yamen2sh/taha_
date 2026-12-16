@@ -58,16 +58,35 @@ def build_full_export_workbook():
     )
 
     # ---- الطلاب ----
-    students = Student.objects.select_related('circle').order_by('circle__name', 'name')
+    # ملاحظة: هذه **نسخة احتياطية** لا إحصاء، فتُصدَّر كل الصفوف (ومنها المفصولون والمنتظرون)
+    # حتى لا تُفقد بيانات عند الاستعادة. عمود «الحالة» يجعل التمييز صريحاً، وكل الأعداد
+    # في النظام (والورقة نفسها أعلاه) مبنية على الموجودين فعلاً فقط.
+    students = Student.objects.select_related('circle').prefetch_related('extra_phones').order_by('circle__name', 'name')
+    def _state(s):
+        if s.withdrawn_at:
+            return 'مفصول'
+        if s.parked_at:
+            return 'في الحاوية'
+        if s.circle_id is None:
+            return 'قائمة الانتظار'
+        return 'في حلقة'
     _write_sheet(
         wb, 'الطلاب',
-        ['المعرّف', 'اسم الطالب', 'الحلقة', 'رقم الهاتف', 'ملاحظات', 'تاريخ الانضمام'],
+        # أعمدة الصفات بجوار أرقامها: الرقم بلا صفته يفقد معناه عند النقل بين الأنظمة
+        ['المعرّف', 'اسم الطالب', 'الحلقة', 'الحالة', 'رقم الهاتف', 'صفة الرقم الأساسي',
+         'رقم احتياطي ١', 'صفة احتياطي ١', 'رقم احتياطي ٢', 'صفة احتياطي ٢',
+         'ملاحظات', 'تاريخ الانضمام'],
         [
-            [s.id, s.name, s.circle.name if s.circle else '', s.phone, s.notes,
+            [s.id, s.name, s.circle.name if s.circle else '', _state(s),
+             s.phone, s.phone_label, s.phone_alt1, s.phone_alt1_label,
+             s.phone_alt2, s.phone_alt2_label, s.notes,
              s.joined_at.strftime('%Y-%m-%d %H:%M') if s.joined_at else '']
             for s in students
         ],
     )
+
+    from .contact_excel import write_contacts_sheet
+    write_contacts_sheet(wb, students)
 
     # ---- الأساتذة ----
     teachers = Teacher.objects.prefetch_related('circles', 'courses').order_by('name')
@@ -95,12 +114,13 @@ def build_full_export_workbook():
     )
 
     # ---- حضور الطلاب في الحلقات ----
-    att = Attendance.objects.select_related('student', 'circle').order_by('-date', 'circle__name', 'student__name')
+    att = Attendance.objects.select_related('student', 'student__circle').order_by('-date', 'student__circle__name', 'student__name')
     _write_sheet(
         wb, 'حضور الحلقات',
         ['التاريخ', 'الحلقة', 'اسم الطالب', 'الحالة', 'وقت التسجيل'],
         [
-            [a.date.isoformat(), a.circle.name if a.circle else '', a.student.name if a.student else '',
+            [a.date.isoformat(),
+             (a.student.circle.name if a.student_id and a.student.circle else ''), a.student.name if a.student else '',
              a.get_status_display(), a.recorded_at.strftime('%Y-%m-%d %H:%M') if a.recorded_at else '']
             for a in att
         ],

@@ -1,76 +1,93 @@
 {% extends "halaqat/base.html" %}
+{% load static %}
 {% block title %}الرئيسية — مسجد طه{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'halaqat/css/dashboard.css' %}?v=1">{% endblock %}
 {% block content %}
+<header class="dash-header">
+  <div><span class="dash-eyebrow">مسجد طه · لوحة المتابعة</span><h1>نظرة على الحلقات</h1>
+    <p>ملخص واضح لما سُجّل وما يحتاج إلى مراجعة.</p></div>
+  <form method="get" class="dash-date">
+    <label for="dashboard-date">تاريخ المتابعة</label>
+    <div><input id="dashboard-date" type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}">
+      <input type="hidden" name="absence_days" value="{{ absence_days }}"><input type="hidden" name="absence_min" value="{{ absence_min }}">
+      <button type="submit">عرض</button>{% if selected_date != today %}<a href="{% url 'home' %}">اليوم</a>{% endif %}</div>
+  </form>
+</header>
 
-<div class="page-header">
-  <h2>🏠 متابعة تسجيل الحضور</h2>
-  <div class="desc">{% if selected_date == today %}اليوم · {% endif %}{{ selected_date|date:"Y-m-d" }}</div>
-</div>
+<section aria-labelledby="overview-title" class="dash-section">
+  <div class="dash-section-title"><div><span>نظرة سريعة</span><h2 id="overview-title">الأرقام في لمحة</h2></div>
+    <span class="dash-caption">{{ selected_date|date:'Y-m-d' }}</span></div>
+  <p class="dash-scope-note">الأرقام للتواريخ السابقة تعتمد على حالة الطالب وحلقته الحالية، وليس حالته أو حلقته وقت التسجيل. قائمة الانتظار تعبّر عن وضعها الحالي.</p>
+  <div class="dash-kpis">
+    <a class="dash-kpi" href="{% url 'circles_list' %}"><span class="dash-kpi-icon">👥</span><span class="dash-kpi-label">طلاب منتظمون حاليًا</span><strong>{{ total_students }}</strong><small>ضمن {{ circle_rows|length }} حلقة</small></a>
+    <div class="dash-kpi"><span class="dash-kpi-icon">✓</span><span class="dash-kpi-label">سُجّلت حالتهم</span><strong>{{ total_recorded }} <small>/ {{ total_students }}</small></strong><small>حضور أو غياب أو إذن</small></div>
+    <div class="dash-kpi"><span class="dash-kpi-icon">◷</span><span class="dash-kpi-label">لم تُسجّل حالتهم</span><strong>{{ counts.unrecorded }}</strong><small>ليسوا غائبين تلقائيًا</small></div>
+    <a class="dash-kpi" href="{% url 'absentees_list' %}?date={{ selected_date|date:'Y-m-d' }}"><span class="dash-kpi-icon">↗</span><span class="dash-kpi-label">غائبون بلا إذن</span><strong>{{ counts.absent }}</strong><small>عرض الغياب المسجّل</small></a>
+  </div>
+</section>
 
-<form method="get" class="date-bar" style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
-  <input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" onchange="this.form.submit()"
-         style="padding:8px 10px;border:1px solid var(--accent-light);border-radius:8px;font:inherit">
-  {% if selected_date != today %}<a href="{% url 'home' %}" class="btn-secondary" style="padding:8px 14px;width:auto;flex:0 0 auto">اليوم</a>{% endif %}
-</form>
-
-<div class="reg-overall {% if all_done %}ok{% else %}no{% endif %}">
-  {% if all_done %}✅ تم تسجيل الحضور لجميع الحلقات والأساتذة{% else %}⏳ لم يكتمل التسجيل بعد — {{ done_circles }} من {{ circle_rows|length }} حلقة مكتملة · {{ teachers_done }} من {{ teachers_total }} أستاذ{% endif %}
-</div>
-
-<div class="summary-bar">
-  <div class="summary-chip present"><div class="n">{{ counts.present }}</div><div class="l">حاضر</div></div>
-  <div class="summary-chip late"><div class="n">{{ counts.late }}</div><div class="l">متأخر</div></div>
-  <div class="summary-chip excused"><div class="n">{{ counts.excused }}</div><div class="l">غائب بإذن</div></div>
-  <div class="summary-chip absent"><div class="n">{{ counts.absent }}</div><div class="l">غائب بدون إذن</div></div>
-  <div class="summary-chip"><div class="n">{{ counts.unrecorded }}</div><div class="l">لم يُسجَّل</div></div>
-</div>
-<p style="font-size:12px;color:#9c8a71;margin:4px 0 12px">سُجّل {{ total_recorded }} من {{ total_students }} طالباً في الحلقات · <a href="{% url 'absentees_list' %}?date={{ selected_date|date:'Y-m-d' }}">🚫 عرض الغائبين</a></p>
-
-<div class="home-grid">
-  <div class="panel" style="padding:0;overflow:hidden">
-    <h3 style="padding:12px 14px 0">📖 الحلقات</h3>
-    {% for r in circle_rows %}
-    <div class="reg-row">
-      <div>
-        <a class="nm" href="{% url 'circle_detail' r.circle.id %}?date={{ selected_date|date:'Y-m-d' }}">{{ r.circle.name }}</a>
-        <div class="sub">
-          {% if r.circle.teacher %}<a href="{% url 'teacher_profile' r.circle.teacher.id %}" class="student-link">{{ r.circle.teacher.name }}</a>
-            {% if r.teacher_ok %}✓{% else %}<span style="color:#a3433a">— لم يُسجَّل للأستاذ</span>{% endif %}
-          {% else %}بلا أستاذ{% endif %}
-          · الطلاب {{ r.recorded }}/{{ r.students }}
+<div class="dash-layout">
+  <section class="dash-main" aria-labelledby="attention-title">
+    <div class="dash-section-title"><div><span>للمتابعة</span><h2 id="attention-title">يحتاج إلى انتباهك</h2></div></div>
+    <p class="dash-helper">مؤشرات من البيانات المسجّلة، وليست تنبيهات مرسلة أو تأكيدًا لوجود دوام في التاريخ المختار.</p>
+    <div class="dash-alert-list">
+      <details class="dash-alert">
+        <summary><span class="dash-alert-icon">📋</span><span class="dash-alert-text"><b>حلقات لم يكتمل تسجيلها</b><small>سجلات الطلاب أو الأستاذ المسؤول</small></span><strong>{{ incomplete_circles|length }} <small>/ {{ eligible_circles }}</small></strong><span class="dash-chevron">⌄</span></summary>
+        <div class="dash-alert-body">
+          {% for r in incomplete_circles %}<a class="dash-item" href="{% url 'circle_detail' r.circle.id %}?date={{ selected_date|date:'Y-m-d' }}"><span><b>{{ r.circle.name }}</b><small>{{ r.recorded }} من {{ r.students }} طالب · {% if r.teacher_missing %}سجل الأستاذ غير موجود{% else %}راجع التسجيل{% endif %}</small></span><span>←</span></a>
+          {% empty %}<p>لا توجد حلقات ذات طلاب بتسجيل غير مكتمل لهذا التاريخ.</p>{% endfor %}
         </div>
-      </div>
-      <span class="reg-badge {{ r.state }}">{% if r.state == 'ok' %}مكتمل ✓{% elif r.state == 'part' %}جزئي{% else %}لم يُسجَّل{% endif %}</span>
+      </details>
+      <details class="dash-alert" id="repeated-absences" {% if show_all_absences or request.GET.absence_filter %}open{% endif %}>
+        <summary><span class="dash-alert-icon">📌</span><span class="dash-alert-text"><b>غياب متكرر بلا إذن</b><small>{{ absence_min }} مرات فأكثر خلال {{ absence_days }} يومًا حتى التاريخ المختار</small></span><strong>{{ repeated_count }}</strong><span class="dash-chevron">⌄</span></summary>
+        <div class="dash-alert-body">
+          <form method="get" action="#repeated-absences" class="dash-filter">
+            <input type="hidden" name="absence_filter" value="1">
+            <input type="hidden" name="date" value="{{ selected_date|date:'Y-m-d' }}">
+            <label>مرات الغياب <input type="number" name="absence_min" min="2" max="30" value="{{ absence_min }}"></label>
+            <label>خلال أيام <input type="number" name="absence_days" min="7" max="365" value="{{ absence_days }}"></label>
+            <button type="submit">تطبيق</button>
+          </form>
+          {% for r in repeated_absences %}<a class="dash-item" href="{% url 'student_profile' r.student_id %}"><span><b>{{ r.student__name }}</b><small>{{ r.student__circle__name }}</small></span><span>{{ r.total }} مرات ←</span></a>
+          {% empty %}<p>لا يوجد طلاب يطابقون هذا الحد في الفترة المحددة.</p>{% endfor %}
+          {% if repeated_count > 5 %}<p>{% if show_all_absences %}<a class="dash-text-link" href="?date={{ selected_date|date:'Y-m-d' }}&amp;absence_min={{ absence_min }}&amp;absence_days={{ absence_days }}#repeated-absences">عرض أقل</a>{% else %}يظهر أول 5 من {{ repeated_count }}. <a class="dash-text-link" href="?date={{ selected_date|date:'Y-m-d' }}&amp;absence_min={{ absence_min }}&amp;absence_days={{ absence_days }}&amp;show_absences=1#repeated-absences">عرض الجميع</a>{% endif %}</p>{% endif %}
+        </div>
+      </details>
+      {% if waiting_count is not None %}
+      <a class="dash-alert dash-alert-link" href="{% url 'withdrawn_students' %}"><span class="dash-alert-icon">⏳</span><span class="dash-alert-text"><b>قائمة الانتظار</b><small>طلاب لم يُسندوا إلى حلقة بعد · العدد الحالي</small></span><strong>{{ waiting_count }}</strong><span class="dash-chevron">←</span></a>
+      {% endif %}
+      <details class="dash-alert" id="new-students" {% if show_all_new %}open{% endif %}>
+        <summary><span class="dash-alert-icon">🌱</span><span class="dash-alert-text"><b>طلاب جدد في الحلقات</b><small>خلال 7 أيام حتى التاريخ المختار</small></span><strong>{{ new_count }}</strong><span class="dash-chevron">⌄</span></summary>
+        <div class="dash-alert-body">
+          {% for student in new_students %}<a class="dash-item" href="{% url 'student_profile' student.id %}"><span><b>{{ student.name }}</b><small>{{ student.circle.name }} · {{ student.joined_at|date:'Y-m-d' }}</small></span><span>←</span></a>
+          {% empty %}<p>لم يُضف طلاب منتظمون في هذه الفترة.</p>{% endfor %}
+          {% if new_count > 5 %}<p>{% if show_all_new %}<a class="dash-text-link" href="?date={{ selected_date|date:'Y-m-d' }}&amp;absence_min={{ absence_min }}&amp;absence_days={{ absence_days }}#new-students">عرض أقل</a>{% else %}يظهر أحدث 5 من {{ new_count }}. <a class="dash-text-link" href="?date={{ selected_date|date:'Y-m-d' }}&amp;absence_min={{ absence_min }}&amp;absence_days={{ absence_days }}&amp;show_new=1#new-students">عرض الجميع</a>{% endif %}</p>{% endif %}
+        </div>
+      </details>
     </div>
-    {% empty %}<p style="padding:14px">لا توجد حلقات.</p>
-    {% endfor %}
-  </div>
+    <details class="dash-all-circles">
+      <summary>عرض حالة جميع الحلقات <span>{{ circle_rows|length }} حلقة ⌄</span></summary>
+      <div>{% for r in circle_rows %}<a class="dash-item" href="{% url 'circle_detail' r.circle.id %}?date={{ selected_date|date:'Y-m-d' }}"><span><b>{{ r.circle.name }}</b><small>{% if r.state == 'empty' %}لا يوجد طلاب منتظمون{% else %}{{ r.recorded }} / {{ r.students }} طالب{% endif %}</small></span><span class="dash-state {{ r.state }}">{% if r.state == 'ok' %}مكتمل{% elif r.state == 'empty' %}بلا طلاب{% else %}للمراجعة{% endif %}</span></a>
+      {% empty %}<p>لا توجد حلقات متاحة لحسابك.</p>{% endfor %}</div>
+    </details>
+  </section>
 
-  <div>
-    <div class="panel" style="padding:0;overflow:hidden">
-      <h3 style="padding:12px 14px 0">👨‍🏫 التفقد العام للأساتذة</h3>
-      {% for r in teacher_rows %}
-      <div class="reg-row">
-        <a class="nm student-link" href="{% url 'teacher_profile' r.teacher.id %}">{{ r.teacher.name }}</a>
-        <span class="reg-badge {% if r.ok %}ok{% else %}no{% endif %}">{% if r.ok %}سُجِّل ✓{% else %}لم يُسجَّل{% endif %}</span>
-      </div>
-      {% empty %}<p style="padding:0 14px 12px;font-size:13px;color:#9c8a71">كل الأساتذة مرتبطون بحلقات أو دورات.</p>
-      {% endfor %}
-      {% if teacher_rows %}<div style="padding:8px 14px 12px"><a href="{% url 'teachers_list' %}?date={{ selected_date|date:'Y-m-d' }}" class="btn-secondary">تسجيل التفقد العام</a></div>{% endif %}
-    </div>
-
-    {% if course_rows %}
-    <div class="panel" style="padding:0;overflow:hidden">
-      <h3 style="padding:12px 14px 0">🎓 الدورات المسجّلة في هذا اليوم</h3>
-      {% for r in course_rows %}
-      <div class="reg-row">
-        <div><a class="nm" href="{% url 'course_detail' r.course.id %}?date={{ selected_date|date:'Y-m-d' }}">{{ r.course.name }}</a>
-          <div class="sub">الطلاب {{ r.recorded }}/{{ r.students }}</div></div>
-        <span class="reg-badge {{ r.state }}">{% if r.state == 'ok' %}مكتمل ✓{% else %}جزئي{% endif %}</span>
-      </div>
-      {% endfor %}
-    </div>
-    {% endif %}
-  </div>
+  <aside class="dash-side">
+    <section class="dash-panel" aria-labelledby="today-title">
+      <span class="dash-eyebrow">ملخص اليوم المختار</span><h2 id="today-title">حالة الطلاب</h2>
+      <div class="dash-breakdown"><div><i class="present"></i><span>حاضر</span><b>{{ counts.present }}</b></div><div><i class="late"></i><span>متأخر</span><b>{{ counts.late }}</b></div><div><i class="excused"></i><span>إذن</span><b>{{ counts.excused }}</b></div><div><i class="absent"></i><span>غائب بلا إذن</span><b>{{ counts.absent }}</b></div></div>
+      <a class="dash-text-link" href="{% url 'absentees_list' %}?date={{ selected_date|date:'Y-m-d' }}">تفاصيل الغياب والإذن ←</a>
+    </section>
+    <section class="dash-panel" aria-labelledby="recitation-title">
+      <span class="dash-eyebrow">القرآن الكريم</span><h2 id="recitation-title">التسميع</h2>
+      <div class="dash-recitation"><div><strong>{{ recitation.students }}</strong><span>طالب سمّع</span></div><div><strong>{{ recitation.count }}</strong><span>سجلات تسميع</span></div><div><strong>{{ recitation.pages }}</strong><span>صفحة</span></div></div>
+      <p class="dash-helper">لا يشمل القراءة على الحاضر أو سجل المستمع في السرد.</p>
+      <a class="dash-text-link" href="{% url 'recitation_page' %}?date={{ selected_date|date:'Y-m-d' }}">فتح التسميع ←</a>
+    </section>
+    <section class="dash-panel" aria-labelledby="links-title">
+      <span class="dash-eyebrow">اختصارات</span><h2 id="links-title">إجراءات سريعة</h2>
+      <div class="dash-links"><a href="{% url 'circles_list' %}">📖 تسجيل الحضور <span>←</span></a>{% if is_admin_account %}<a href="{% url 'admin_panel' %}#add-student">➕ إضافة طالب <span>←</span></a>{% endif %}<a href="{% url 'stats_page' %}{% if not is_admin_account %}?who=students{% endif %}">📊 الإحصاءات <span>←</span></a></div>
+    </section>
+  </aside>
 </div>
 {% endblock %}

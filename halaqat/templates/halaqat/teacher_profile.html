@@ -2,7 +2,7 @@
 {% block title %}{{ teacher.name }} - جرد الأستاذ{% endblock %}
 {% block content %}
 
-<a href="{% url 'teachers_list' %}" class="back-link">→ رجوع لصفحة الأساتذة</a>
+{% if not is_teacher_account %}<a href="{% url 'teachers_list' %}" class="back-link">→ رجوع لصفحة الأساتذة</a>{% endif %}
 
 <div class="page-header">
   <h2>👨‍🏫 {{ teacher.name }}</h2>

@@ -31,7 +31,7 @@
     <div class="teacher">
       {% if teacher_rows %}
         {% for row in teacher_rows %}
-          الأستاذ <a href="{% url 'teacher_profile' row.teacher.id %}" class="student-link">{{ row.teacher.name }}</a>{% if not forloop.last %}، {% endif %}
+          الأستاذ <a {% if not is_teacher_account or row.teacher.id == own_teacher_id %}href="{% url 'teacher_profile' row.teacher.id %}"{% endif %} class="student-link">{{ row.teacher.name }}</a>{% if not forloop.last %}، {% endif %}
         {% endfor %}
       {% else %}
         بدون أستاذ محدد
@@ -68,7 +68,7 @@
     <div class="student-name">
       <div class="avatar teacher-avatar">👨‍🏫</div>
       <div>
-        <a href="{% url 'teacher_profile' row.teacher.id %}" class="student-link">{{ row.teacher.name }}</a>
+        <a {% if not is_teacher_account or row.teacher.id == own_teacher_id %}href="{% url 'teacher_profile' row.teacher.id %}"{% endif %} class="student-link">{{ row.teacher.name }}</a>
         <span class="role-tag">الأستاذ / المحاضر</span>
       </div>
     </div>
@@ -98,7 +98,7 @@
       <div class="avatar">{{ row.student.name|first }}</div>
       <div class="name-col">
         <div class="name-line"><a href="{% url 'student_profile' row.student.id %}" class="student-link">{{ row.student.name }}</a><button type="button" class="qs-btn" onclick="openQuickStats({{ row.student.id }})" title="إحصائيات آخر 4 أسابيع">📊</button></div>
-        <div class="absence-stats"><span>{{ row.student.circle.name }}</span></div>
+        <div class="absence-stats"><span>{% if row.student.circle %}{{ row.student.circle.name }}{% else %}بلا حلقة{% endif %}</span></div>
         {% include "halaqat/_history_strip.html" with hist=row.history %}
       </div>
     </div>

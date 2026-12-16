@@ -1,0 +1,58 @@
+/* اختيار اللون مستقل عن الوضع النهاري/الليلي. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.appearance-controls { display: flex; align-items: center; gap: 6px; }
+.palette-control select,
+html[data-theme="dark"] .palette-control select {
+  width: auto; max-width: 110px; min-height: 42px; padding: 4px 9px;
+  border: 1px solid var(--accent-light); border-radius: 10px;
+  background: var(--white); color: var(--ink); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.brand-bar .palette-control select,
+html[data-theme="dark"] .brand-bar .palette-control select {
+  background: var(--navy); border-color: rgba(255,255,255,.4); color: #fff;
+}
+.palette-control select option { background: var(--white); color: var(--ink); }
+@media (max-width: 420px) {
+  .brand-sub { max-width: 105px; }
+  .palette-control select, html[data-theme="dark"] .palette-control select { max-width: 86px; padding-inline: 4px; font-size: 11px; }
+  .brand-actions, .appearance-controls { gap: 4px; }
+}
+
+/* لوحات نهارية: لون داكن للنص فوقه أبيض، وخلفيات مريحة للقراءة. */
+html[data-palette="navy"] { --navy:#1b2a47; --forest:#1f4d3a; --beige:#f3eadb; --bg:#f3eadb; --bg-alt:#ebdfca; --nav-active:#654b35; }
+html[data-palette="brown"] { --navy:#56371f; --forest:#704a2c; --beige:#f9f4eb; --bg:#faf7f2; --bg-alt:#f1e9dd; --primary:#a57240; --primary-dark:#79502e; --primary-deep:#5b3b22; --ink:#423225; --accent-light:#e8d5b7; --nav-active:#79502e; }
+html[data-palette="green"] { --navy:#153e30; --forest:#21523c; --beige:#f1f5ed; --bg:#f1f5ed; --bg-alt:#e2eadc; --primary:#56805b; --primary-dark:#315b3b; --primary-deep:#20462e; --ink:#20362a; --accent-light:#cbdcc8; --surface-border:#d1decc; --nav-active:#326044; }
+html[data-palette="purple"] { --navy:#402a52; --forest:#603e70; --beige:#f7f1f8; --bg:#f7f1f8; --bg-alt:#eee3f0; --primary:#8d659b; --primary-dark:#694776; --primary-deep:#51385c; --ink:#392b3e; --accent-light:#decee3; --surface-border:#e1d3e5; --nav-active:#684a76; }
+/* أسطح داكنة مختلفة بوضوح، مع ألوان بارزة ونص فاتح لكل لوحة. */
+html[data-theme="dark"][data-palette="navy"] { --navy:#111d33; --forest:#263d5e; --bg:#151b24; --bg-alt:#252e3a; --white:#202a35; --ink:#e9edf4; --muted:#b3bfcc; --accent-light:#425064; --surface-border:#394858; --primary:#9ab5d7; --primary-dark:#abc6e7; --primary-deep:#d0e2f7; --nav-active:#38557a; }
+html[data-theme="dark"][data-palette="brown"] { --navy:#34251d; --forest:#65462e; --bg:#1e1916; --bg-alt:#302923; --white:#2a2420; --ink:#f0e8dd; --muted:#c1ae9e; --accent-light:#54483e; --surface-border:#4a4038; --primary:#d3a477; --primary-dark:#ddb58e; --primary-deep:#f0d6b8; --nav-active:#765238; }
+html[data-theme="dark"][data-palette="green"] { --navy:#102a21; --forest:#24503b; --bg:#151e19; --bg-alt:#26352b; --white:#202d25; --ink:#e3eee4; --muted:#b0c4b2; --accent-light:#40584a; --surface-border:#3a5042; --primary:#91bd96; --primary-dark:#afd0b1; --primary-deep:#d0ead1; --nav-active:#386447; }
+html[data-theme="dark"][data-palette="purple"] { --navy:#291d34; --forest:#543960; --bg:#1d1822; --bg-alt:#302735; --white:#29212e; --ink:#f0e7f1; --muted:#c7b4ca; --accent-light:#55445c; --surface-border:#4c3d52; --primary:#c3a1d0; --primary-dark:#d2b8dd; --primary-deep:#ead7f1; --nav-active:#654875; }
+html[data-palette] .brand-bar, html[data-palette] .bottom-nav { background:var(--navy); }
+html[data-palette] .brand-bar .top-nav a.active,
+html[data-palette] .brand-bar .top-more.active { background:var(--nav-active); color:#fff; }
+html[data-palette] .btn-primary,
+html[data-theme="dark"][data-palette] .btn-primary { background:var(--forest); color:#fff; }
+html[data-palette] .stat-card,
+html[data-theme="dark"][data-palette] .stat-card { background:var(--forest); color:#fff; }
+html[data-palette] .page-modal-bar { background:var(--navy); }
+html[data-theme="dark"][data-palette] :is(.top-nav a.active, .top-more.active, .drawer-list a.active, .subtabs button.on, .st-quick a.on, .tbl-pager .on) { background:var(--nav-active); color:#fff; }
+html[data-theme="dark"][data-palette] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="file"]), select, textarea) { background-color:var(--bg); }
+html[data-theme="dark"][data-palette] .brand-bar .palette-control select { background:var(--navy); }
+html[data-palette] .page-modal.contact-modal { width:min(720px, 96vw); height:min(820px, 92dvh); }
+.contacts-intro { color:var(--muted); margin:8px 0 20px; line-height:1.8; }
+.contact-row { padding:14px 0; border-bottom:1px solid var(--accent-light); }
+.contact-row-header { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+.contact-number { direction:ltr; unicode-bidi:isolate; }
+.contact-primary { color:var(--success); background:var(--success-bg); padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; }
+.contact-actions { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-top:10px; }
+.contact-actions form { display:flex; flex-wrap:wrap; gap:7px; align-items:center; }
+.contact-actions button, .contact-edit button { border:1px solid var(--accent-light); background:var(--bg-alt); color:var(--ink); border-radius:8px; padding:7px 12px; font:inherit; cursor:pointer; }
+.contact-actions input, .contact-edit input { padding:7px 9px; border:1px solid var(--accent-light); border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; }
+.contact-actions input[type=number] { width:68px; }
+.contact-edit summary { cursor:pointer; color:var(--primary-dark); font-weight:700; }
+.contact-edit form { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-top:10px; }
+.contact-edit label { display:flex; flex-direction:column; gap:4px; font-size:13px; }
+.contacts-add { margin-top:22px; }
+.contacts-confirm p { margin:12px 0; line-height:1.8; }
+.contacts-confirm a { display:inline-block; margin-top:12px; color:var(--primary-dark); font-weight:700; }
