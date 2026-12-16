@@ -10,7 +10,7 @@
 | المسار | الطريقة | الوظيفة |
 |---|---|---|
 | `/api/teacher-app/login/` | POST | `{username, password}` ⇒ `{ok, token, circle}` |
-| `/api/teacher-app/ping/` | GET | اختبار اتصال (توكن فقط) |
+| `/api/teacher-app/ping/` | GET | اختبار اتصال عام بلا توكن أو بيانات حلقة |
 | `/api/teacher-app/circle/students/` | GET | `?date=` الطلاب + حالة اليوم + الأسابيع + آخر صفحة |
 | `/api/teacher-app/circle/attendance/` | POST | حفظ حضور طلاب أو الأستاذ |
 | `/api/teacher-app/circle/stats/` | GET | `?from=&to=` ملخص + جدول + اتجاه أسبوعي/شهري |
@@ -23,7 +23,8 @@
 
 - الدخول بحساب Django مرتبط بأستاذ عبر `TeacherAccount`؛ حساب بلا ربط ⇒ 403.
 - التوكن: HMAC-SHA256 موقَّع بـ`SECRET_KEY`، يحمل `user_id` ووقت الإصدار، **مدّته ٣٠ يوماً**،
-  ولا يُخزَّن في القاعدة. `Bearer <token>` في كل طلب.
+  ولا يُخزَّن في القاعدة. `Bearer <token>` في الطلبات المحمية؛ لا يحتاج `login` ولا `ping` إلى توكن.
+- `ping` يفحص استجابة الخادم فقط ولا يتحقق من صلاحية التوكن أو جاهزية قاعدة البيانات.
 - تغيير `SECRET_KEY` يُبطل كل التوكنات (سلوك مقصود). لا جلسات ولا CSRF.
 - **لا يوجد جدول ولا ترحيل جديد** — التوكن بلا حالة.
 

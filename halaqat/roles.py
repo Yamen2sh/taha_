@@ -141,7 +141,7 @@ class ViewerAccessMiddleware:
                 name = resolve(request.path_info).url_name
             except Resolver404:
                 name = None
-            if name not in {'login', 'logout'}:
+            if name not in {'login', 'logout', 'teacher_app_ping'}:
                 text = 'حساب الأستاذ غير مرتبط حالياً؛ راجع الإدارة.'
                 if request.path_info.startswith('/api/') or request.method != 'GET':
                     return JsonResponse({'ok': False, 'error': text}, status=403)

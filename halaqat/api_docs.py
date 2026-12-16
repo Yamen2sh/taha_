@@ -56,6 +56,9 @@ ID = {'type': 'integer', 'minimum': 1}
 STATUS = {'type': 'string', 'enum': ['present', 'late', 'excused', 'absent']}
 
 SCHEMAS = {
+    'PingResult': {'type': 'object', 'required': ['ok', 'server', 'version', 'today'],
+                   'properties': {'ok': {'type': 'boolean'}, 'server': {'type': 'string'},
+                                  'version': {'type': 'string'}, 'today': DATE}},
     'Login': {'type': 'object', 'required': ['username', 'password'], 'properties': {
         'username': {'type': 'string'}, 'password': {'type': 'string', 'format': 'password'}}},
     'LoginResult': {'type': 'object', 'required': ['ok', 'token', 'circle'], 'properties': {
@@ -113,7 +116,8 @@ CIRCLE_PARAM = param('circle_id', 'معرّف الحلقة', True, ID, 'path')
 PATHS = {
     '/api/teacher-app/login/': {'post': operation('دخول التطبيق', secured=False, body=ref('Login'),
         result=ref('LoginResult'), description='أدخل بيانات حساب مربوط بأستاذ وحلقة؛ انسخ token ثم استخدم Authorize.')},
-    '/api/teacher-app/ping/': {'get': operation('اختبار التوكن والاتصال')},
+    '/api/teacher-app/ping/': {'get': operation('اختبار الاتصال العام', secured=False,
+        result=ref('PingResult'), description='لا يتطلب توكنًا ولا يختبر صلاحيته أو اتصال قاعدة البيانات.')},
     '/api/teacher-app/circle/students/': {'get': operation('طلاب الحلقة وحالاتهم',
         params=[param('date', 'التاريخ اختياري؛ الافتراضي اليوم.', schema=DATE)], result=ref('StudentsResult'),
         description='تعرض الحلقة الأولى المتاحة للحساب؛ البيانات بحسب الطلاب الموجودين حاليًا.')},
@@ -145,6 +149,10 @@ PATHS = {
     '/api/v1/teacher/stats/meta/': {'get': operation('خيارات وفترة الإحصاءات', tag=SESSION,
         session=True, description=SESSION_DESC)},
 }
+
+# نقطة الاتصال العامة لا تعيد أخطاء المصادقة.
+PATHS['/api/teacher-app/ping/']['get']['responses'] = {
+    '200': response('الخادم يستجيب', ref('PingResult'))}
 
 SCHEMA = {
     'openapi': '3.0.3',
