@@ -4897,6 +4897,11 @@ def phones_page(request):
         'count': len(s.phones()),
     } for s in students]
 
+    from .group_views import group_rows
+    membership_rows = {r['student'].id: r for r in group_rows([r['student'] for r in rows])}
+    for row in rows:
+        row['group_status'] = membership_rows[row['student'].id]
+
     return render(request, 'halaqat/phones.html', {
         'active_nav': 'phones',
         'rows': rows,
