@@ -41,6 +41,7 @@ class Circle(models.Model):
         related_name='circles',
     )
     description = models.CharField('وصف مختصر', max_length=255, blank=True)
+    whatsapp_group_invite = models.URLField('رابط مجموعة واتساب الحلقة', blank=True, default='', max_length=255)
     display_order = models.PositiveIntegerField('ترتيب العرض', default=0, help_text='كلما كان الرقم أصغر ظهرت الحلقة أولاً في قائمة الحلقات.')
     # ربط مؤقت: أستاذ آخر يتولى الحلقة في يوم محدد فقط، ثم ترجع الحلقة لأستاذها الأساسي تلقائياً.
     substitute_teacher = models.ForeignKey(
@@ -123,6 +124,15 @@ class Circle(models.Model):
             if TeacherAttendance.objects.filter(teacher=self.teacher, circle=self, date=date).exists():
                 recorded += 1
         return {'total': total, 'recorded': recorded, 'complete': total > 0 and recorded >= total}
+
+
+class WhatsAppGroupSettings(models.Model):
+    """رابط المجموعة العامة، إعداد واحد لكامل المسجد."""
+    general_invite = models.URLField('رابط مجموعة واتساب العامة', blank=True, default='', max_length=255)
+
+    class Meta:
+        verbose_name = 'إعداد مجموعة واتساب العامة'
+        verbose_name_plural = 'إعداد مجموعة واتساب العامة'
 
 
 class StudentQuerySet(models.QuerySet):

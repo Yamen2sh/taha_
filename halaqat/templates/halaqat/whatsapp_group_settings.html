@@ -1,0 +1,11 @@
+{% extends 'halaqat/base.html' %}
+{% block title %}مجموعات واتساب{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'phones_page' %}">→ العودة إلى الأرقام</a>
+<div class="panel"><h2>إعداد مجموعات واتساب</h2>
+<p>ضع رابط الدعوة العام، وضع رابط كل حلقة في صفحة تعديل الحلقة. يجب أن يكون حساب WAHA عضوًا في المجموعات ليستطيع قراءة الأعضاء.</p>
+<form method="post">{% csrf_token %}
+<label>رابط دعوة المجموعة العامة <input type="url" name="general_invite" value="{{ general_invite }}" dir="ltr" placeholder="https://chat.whatsapp.com/…"></label>
+<button type="submit" class="btn-primary">حفظ</button></form></div>
+<div class="panel"><h3>الحلقات</h3>{% for c in circles %}<p>{{ c.name }} — {% if c.whatsapp_group_invite %}أُضيف الرابط{% else %}بلا رابط{% endif %} · <a href="{% url 'edit_circle' c.id %}">تعديل الحلقة</a></p>{% empty %}<p>لا توجد حلقات.</p>{% endfor %}</div>
+{% endblock %}

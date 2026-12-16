@@ -26,7 +26,7 @@ class CircleForm(forms.ModelForm):
 
     class Meta:
         model = Circle
-        fields = ['name', 'teacher', 'description', 'display_order']
+        fields = ['name', 'teacher', 'description', 'display_order', 'whatsapp_group_invite']
         labels = {
             'name': 'اسم الحلقة',
             'teacher': 'الأستاذ المسؤول',
@@ -38,6 +38,14 @@ class CircleForm(forms.ModelForm):
             'description': forms.TextInput(attrs={'placeholder': 'وصف مختصر (اختياري)'}),
             'display_order': forms.NumberInput(attrs={'min': '0', 'step': '1', 'placeholder': '0'}),
         }
+
+    def clean_whatsapp_group_invite(self):
+        from .whatsapp_groups import validate_invite_link
+        if self.instance.pk and self.add_prefix('whatsapp_group_invite') not in self.data:
+            return self.instance.whatsapp_group_invite
+        value = self.cleaned_data.get('whatsapp_group_invite', '').strip()
+        validate_invite_link(value)
+        return value
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
