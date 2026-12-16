@@ -124,13 +124,13 @@ class LoginTests(AppBase):
 
 class TokenTests(AppBase):
     def test_missing_token_is_401(self):
-        for url in (PING, STUDENTS, STATS):
+        for url in (STUDENTS, STATS):
             self.assertEqual(self.get_json(url).status_code, 401, url)
 
     def test_garbage_and_tampered_tokens_rejected(self):
-        self.assertEqual(self.get_json(PING, token='xx.yy').status_code, 401)
+        self.assertEqual(self.get_json(STUDENTS, token='xx.yy').status_code, 401)
         good = self.token_a()
-        self.assertEqual(self.get_json(PING, token=good[:-3] + 'aaa').status_code, 401)
+        self.assertEqual(self.get_json(STUDENTS, token=good[:-3] + 'aaa').status_code, 401)
 
     def test_expired_token_rejected(self):
         from unittest import mock
@@ -138,20 +138,40 @@ class TokenTests(AppBase):
         # نُزيح الساعة ٤٠ يوماً للأمام (المدة ٣٠ يوماً)
         future = time.time() + 40 * 86400
         with mock.patch('halaqat.teacher_api.time.time', return_value=future):
-            self.assertEqual(self.get_json(PING, token=token).status_code, 401)
+            self.assertEqual(self.get_json(STUDENTS, token=token).status_code, 401)
+            self.assertEqual(self.get_json(PING, token=token).status_code, 200)
 
     def test_token_of_inactive_user_rejected(self):
         token = self.token_a()
         self.user_a.is_active = False
         self.user_a.save(update_fields=['is_active'])
-        self.assertEqual(self.get_json(PING, token=token).status_code, 401)
+        self.assertEqual(self.get_json(STUDENTS, token=token).status_code, 401)
+        self.assertEqual(self.get_json(PING, token=token).status_code, 200)
 
-    def test_ping_returns_circle_and_ok(self):
-        resp = self.get_json(PING, token=self.token_a())
-        self.assertEqual(resp.status_code, 200)
-        body = resp.json()
-        self.assertTrue(body['ok'])
-        self.assertEqual(body['circle']['name'], 'حلقة_التطبيق_أ')
+    def test_ping_is_public_even_with_invalid_token_and_contains_no_private_data(self):
+        for token in (None, self.token_a(), 'invalid.token'):
+            with self.subTest(token=token):
+                resp = self.get_json(PING, token=token)
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.json(), {'ok': True, 'server': 'taha', 'version': 'v1',
+                                               'today': self.today.isoformat()})
+                self.assertNotIn('circle', resp.json())
+                self.assertIn('no-store', resp['Cache-Control'])
+
+    def test_public_ping_works_for_unlinked_teacher_session(self):
+        from django.contrib.auth.models import Group
+        from .roles import TEACHER_GROUP
+        self.user_none.groups.add(Group.objects.get_or_create(name=TEACHER_GROUP)[0])
+        self.client.force_login(self.user_none)
+        self.assertEqual(self.client.get(PING).status_code, 200)
+        self.assertEqual(self.client.get(STUDENTS).status_code, 403)
+
+    def test_ping_supports_cors_preflight_and_rejects_post(self):
+        response = self.client.options(PING, HTTP_ORIGIN='http://localhost:8090',
+                                       HTTP_ACCESS_CONTROL_REQUEST_METHOD='GET')
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response['Access-Control-Allow-Origin'], 'http://localhost:8090')
+        self.assertEqual(self.client.post(PING).status_code, 405)
 
 
 class StudentsSheetTests(AppBase):

@@ -59,9 +59,10 @@ class APIDocumentationTests(TestCase):
                 for method, op in methods.items():
                     self.assertIn(method, ('get', 'post'))
                     self.assertIn('200', op['responses'])
-                    expected = [] if path.endswith('/login/') else (
+                    expected = [] if path.endswith(('/login/', '/ping/')) else (
                         [{'sessionAuth': []}] if path.startswith('/api/v1/') else [{'bearerAuth': []}])
                     self.assertEqual(op['security'], expected)
+        self.assertEqual(set(data['paths']['/api/teacher-app/ping/']['get']['responses']), {'200'})
         self.assertIn('from', [p['name'] for p in data['paths']['/api/teacher-app/circle/stats/']['get']['parameters'] if p['required']])
         self.assertIn('to', [p['name'] for p in data['paths']['/api/teacher-app/circle/stats/']['get']['parameters'] if p['required']])
 

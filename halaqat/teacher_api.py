@@ -380,11 +380,9 @@ def login(request):
 @csrf_exempt
 @app_endpoint
 @require_GET
-@_auth_required
-def ping(request, auth):
-    """اختبار اتصال من صفحة المطور: يتحقق من التوكن فقط، بلا بيانات طلاب."""
+def ping(request):
+    """اختبار اتصال عام بلا تسجيل دخول أو بيانات خاصة؛ لا يفحص صلاحية التوكن."""
     return _ok(server='taha', version=_TOKEN_VERSION,
-               circle=_circle_info(auth.circle) if auth.circle else None,
                today=timezone.localdate().isoformat())
 
 
