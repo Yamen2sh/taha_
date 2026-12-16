@@ -11,6 +11,7 @@
   • كل الاستيراد داخل معاملة واحدة (atomic) — ينجح كاملاً أو يتراجع كاملاً.
   • الإعدادات (AISettings) لا تُستبدل عند الاستيراد حتى لا يضيع مفتاح الـ API المضبوط.
 """
+import json
 import os
 import sqlite3
 import tempfile
@@ -22,7 +23,8 @@ from django.db.models import ForeignKey, ManyToManyField
 EXPORTED_MODELS = ('halaqat.Teacher', 'halaqat.Circle', 'halaqat.Student', 'halaqat.Attendance',
                    'halaqat.TeacherAttendance', 'halaqat.Course', 'halaqat.CourseAttendance',
                    'halaqat.CourseTeacherAttendance', 'halaqat.TeacherDailyAttendance',
-                   'halaqat.Sabr', 'halaqat.Recitation', 'halaqat.AssistantQuery')
+                   'halaqat.Sabr', 'halaqat.Recitation', 'halaqat.AssistantQuery',
+                   'halaqat.StudentExtraPhone')
 # عند الاستيراد: تُستبدل هذه الجداول، وتبقى AISettings (مفتاح الـ API) كما هي
 REPLACED_MODELS = EXPORTED_MODELS
 KEPT_MODELS = ('halaqat.AISettings',)
@@ -105,6 +107,8 @@ def export_to_file(path):
                         v = getattr(row, f.attname)
                         if hasattr(v, 'isoformat'):
                             vals.append(v.isoformat())
+                        elif isinstance(v, (list, dict)):          # JSONField (ترتيب الأرقام)
+                            vals.append(json.dumps(v, ensure_ascii=False))
                         elif isinstance(v, bool):
                             vals.append(int(v))
                         else:
@@ -137,6 +141,9 @@ def export_to_file(path):
             'exported_at': __import__('django.utils.timezone', fromlist=['timezone']).localtime().isoformat(),
         }
         cur.executemany('INSERT INTO "_meta" (key, value) VALUES (?, ?)', list(meta.items()))
+        from .account_links import snapshot
+        cur.execute('CREATE TABLE "_teacher_accounts" (username TEXT, teacher_id INTEGER, teacher_name TEXT)')
+        cur.executemany('INSERT INTO "_teacher_accounts" VALUES (?, ?, ?)', snapshot())
         conn.commit()
     finally:
         conn.close()
@@ -283,6 +290,11 @@ def _coerce(value, field):
     if value is None:
         return None
     kind = field.get_internal_type()
+    if kind == 'JSONField' and isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return field.get_default()
     if kind == 'DateField':
         return _to_date(value)
     if kind == 'DateTimeField':
@@ -374,8 +386,8 @@ def cascade_impact(to_import, limit=2000):
             continue
         for obj, related in collector.data.items():
             rel_table = obj._meta.db_table
-            if rel_table in to_import:
-                continue                           # سيُستبدل أصلاً
+            if rel_table in to_import or rel_table == 'halaqat_teacheraccount':
+                continue                           # سيُستبدل أصلاً، أو تُعاد الروابط بعد الاستيراد
             n = len(related)
             if n:
                 affected[rel_table] = max(affected.get(rel_table, 0), n)
@@ -425,8 +437,13 @@ def import_from_file(path, keep_ai_settings=True, force=False):
             f'لتجنّب ذلك أضِف هذه الجداول إلى الملف، أو أعد المحاولة مع خيار «الاستمرار رغم ذلك».'
         )
 
+    from . import account_links
+    account_rows = account_links.snapshot()
     sql = sqlite3.connect(path)
     sql.row_factory = sqlite3.Row
+    if '_teacher_accounts' in file_tables:
+        account_rows += [tuple(r) for r in sql.execute(
+            'SELECT username, teacher_id, teacher_name FROM "_teacher_accounts"')]
     counts = {}
     try:
         cur = sql.cursor()
@@ -519,6 +536,7 @@ def import_from_file(path, keep_ai_settings=True, force=False):
 
             # 4) ضبط تسلسلات PostgreSQL (وإلا تتعارض المفاتيح الجديدة)
             _reset_sequences()
+            account_links.restore(account_rows)
     finally:
         sql.close()
     return counts

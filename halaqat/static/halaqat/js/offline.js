@@ -13,6 +13,7 @@
   'use strict';
 
   const Q_KEY = 'taha_sync_queue_v1';
+  const F_KEY = 'taha_sync_failed_v1';
   const toast = (m, t) => { if (window.showToast) window.showToast(m, t || 'info', 5000); };
   const csrf = () => (typeof window.getCsrf === 'function' ? window.getCsrf() : '');
 
@@ -54,16 +55,30 @@
     return item;
   }
 
+  // انتهت الجلسة: الخادم يحوّل لصفحة الدخول (200 بعد التحويل) أو يرفض CSRF بصفحة HTML
+  function needsLogin(res, json) {
+    return res.redirected || res.status === 401 || (res.status === 403 && !json);
+  }
+  function readFailed() {
+    try { return JSON.parse(localStorage.getItem(F_KEY) || '[]'); } catch (e) { return []; }
+  }
+  function keepFailed(item, error) {
+    try { localStorage.setItem(F_KEY, JSON.stringify(readFailed().concat([Object.assign({error}, item)]).slice(-100))); }
+    catch (e) { /* المساحة ممتلئة: يكفي التنبيه */ }
+    toast(`❌ رُفض «${item.label}»: ${error}`, 'error');
+  }
+
   let flushing = false;
   async function flush() {
     if (flushing || !navigator.onLine) return;
-    let q = readQueue();
-    if (!q.length) return;
+    if (!readQueue().length) return;
     flushing = true;
     let sent = 0;
+    const deferred = new Set();             // أخطاء خادم مؤقتة: لا توقف بقية الطابور
     try {
-      while (q.length) {
-        const item = q[0];
+      for (;;) {
+        const item = readQueue().find(x => !deferred.has(x.id));
+        if (!item) break;
         const body = new URLSearchParams(item.body);
         if (item.client_uid) body.set('client_uid', item.client_uid);
         let res;
@@ -75,9 +90,19 @@
             body: body.toString(),
           });
         } catch (e) { break; }                     // الشبكة انقطعت ثانية → نبقى في الطابور
-        if (res.status === 403 || res.status === 400 || res.ok) {
-          q.shift(); writeQueue(q); sent++;        // حُفظت (أو مرفوضة نهائياً) → لا نعيدها
-        } else { break; }
+        let json = null;
+        try { json = await res.json(); } catch (e) { json = null; }
+        if (needsLogin(res, json)) {
+          toast('🔒 انتهت الجلسة — سجّل الدخول لإرسال العمليات المحفوظة', 'warn');
+          break;
+        }
+        const rejected = (res.status >= 400 && res.status < 500 && res.status !== 429)
+                         || (res.ok && json && json.ok === false);
+        if (!res.ok && !rejected) { deferred.add(item.id); continue; }
+        // نحذف العملية نفسها فقط (قد يتغيّر الطابور أثناء الإرسال)
+        writeQueue(readQueue().filter(x => !(x.id === item.id && x.body === item.body)));
+        if (rejected) keepFailed(item, (json && json.error) || `خطأ ${res.status}`);
+        else sent++;
       }
     } finally {
       flushing = false;
@@ -111,6 +136,11 @@
     }
     let json = null;
     try { json = await res.json(); } catch (e) { json = null; }
+    if (needsLogin(res, json)) {
+      enqueue(url, body, opts);
+      toast('🔒 انتهت الجلسة — حُفظت العملية على الجهاز، سجّل الدخول لإرسالها', 'warn');
+      return {ok: true, queued: true};
+    }
     if (!res.ok || (json && json.ok === false)) {
       const msg = (json && json.error) || 'تعذّر الحفظ';
       const err = new Error(msg);
@@ -132,6 +162,7 @@
     }
     const pending = readQueue().length;
     const online = navigator.onLine;
+    const failed = readFailed();
     el.className = 'sync-badge' + (online ? '' : ' offline') + (pending ? ' pending' : '');
     if (!online) {
       el.innerHTML = `📴 بلا اتصال${pending ? ` · ${pending} بانتظار الإرسال` : ''}`;
@@ -141,6 +172,13 @@
       el.innerHTML = `⏳ ${pending} عملية بانتظار الإرسال <button type="button">إرسال الآن</button>`;
       el.hidden = false;
       el.querySelector('button').onclick = flush;
+    } else if (failed.length) {
+      el.innerHTML = `⚠️ ${failed.length} عملية مرفوضة <button type="button">عرض</button>`;
+      el.hidden = false;
+      el.querySelector('button').onclick = () => {
+        const list = failed.map(f => `• ${f.label}: ${f.error}`).join('\n');
+        if (confirm(list + '\n\nمسح القائمة؟')) { localStorage.removeItem(F_KEY); renderBadge(); }
+      };
     } else {
       el.hidden = true;
     }

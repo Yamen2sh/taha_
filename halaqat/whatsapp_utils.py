@@ -1,3 +1,4 @@
+import unicodedata
 import logging
 import requests
 from django.conf import settings
@@ -27,7 +28,7 @@ def wa_number(phone):
     """
     if not phone:
         return ''
-    digits = ''.join(ch for ch in str(phone) if ch.isdigit())
+    digits = ''.join(str(unicodedata.decimal(ch)) for ch in str(phone) if ch.isdecimal())
     if not digits:
         return ''
     # 00963… أو 00…

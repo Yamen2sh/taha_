@@ -53,6 +53,7 @@
     try {
       const data = await post(body, {label});
       refreshCard(card, data.circle);
+      if (window.frameElement) window.frameElement.dataset.dirty = '1';   // تُحدَّث الصفحة الأم عند الإغلاق
       toast('✅ ' + label + (data.queued ? ' (سيُرسل عند رجوع الاتصال)' : ''), 'success');
     } catch (err) {
       toast('❌ ' + (err.message || 'تعذّر الحفظ'), 'error');

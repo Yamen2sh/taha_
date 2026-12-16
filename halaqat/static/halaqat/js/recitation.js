@@ -348,7 +348,11 @@
     segSet($('rc-kind'), x.kind);
     segSet($('rc-grade'), x.grade || '');
     fillPartners();
-    if ($('rc-partner')) $('rc-partner').value = x.partner_id || '';
+    const sel = $('rc-partner');
+    if (sel && x.partner_id && ![...sel.options].some(o => o.value === String(x.partner_id))) {
+      sel.add(new Option(x.partner_name || 'الزميل', x.partner_id));   // انتقل لحلقة أخرى: لا نُسقطه
+    }
+    if (sel) sel.value = x.partner_id || '';
     updateKindUI();
     $('rc-notes').value = x.notes || '';
     $('rc-date').value = x.date;
@@ -394,7 +398,7 @@
     // السرد مع طالب آخر (لا يُرسل في وضع «قراءة على الحاضر»)
     if (body.kind !== 'reading') {
       const p = $('rc-partner') && $('rc-partner').value;
-      if (p) body.partner_id = p;
+      if (p || editingId) body.partner_id = p || '';   // فارغ عند التعديل = إزالة الزميل
     }
     if (!editingId) body.client_uid = (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
     if (r.mode === 'surah') body.surah = r.surah;

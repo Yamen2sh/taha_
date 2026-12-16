@@ -82,28 +82,22 @@
   /* ───────── تنبيه قبل مغادرة الصفحة إن كانت الحاوية غير فارغة ───────── */
   let leaving = false;
   window.addEventListener('beforeunload', e => {
-    // حذف مؤكَّد عند مغادرة الصفحة (كما طُلب): نستخدم sendBeacon لضمان الإرسال
-    flushBasketOnLeave();
     if (parked > 0 && !leaving) {
       e.preventDefault();
       e.returnValue = 'الحاوية الفارغة ليست فارغة — وزّع الطلاب على الحلقات أولاً.';
       return e.returnValue;
     }
   });
+  // يُنفَّذ الحذف بعد المغادرة فعلاً (لا قبل سؤال «مغادرة الصفحة؟»)
+  window.addEventListener('pagehide', () => flushBasketOnLeave());
   // التبويبات الداخلية/التنقّل عبر روابط JS: نسأل تأكيداً بدل تحذير المتصفح للروابط الداخلية
   document.addEventListener('click', e => {
     const a = e.target.closest('a[href]');
     if (!a) return;
-    if (basket.size > 0) {
-      // مغادرة الصفحة = تأكيد الحذف (بلا سؤال إضافي)، لكن لا نُغادر قبل الإرسال
-      e.preventDefault();
-      flushBasketOnLeave();
-      leaving = true;
-      window.location.href = a.href;
-      return;
-    }
     if (parked === 0) return;
     if (a.target === '_blank' || a.hasAttribute('download')) return;
+    // روابط لا تغادر الصفحة: نوافذ منبثقة وتصدير وروابط داخلية
+    if (/^#|\/export\/|\/(teacher-accounts|teacher-links|help)\/$/.test(a.getAttribute('href'))) return;
     if (!confirm('الحاوية الفارغة ليست فارغة (' + parked + ' طالباً).\nهل تريد المغادرة دون توزيعهم؟')) {
       e.preventDefault();
     } else { leaving = true; }

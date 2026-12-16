@@ -9,7 +9,7 @@
   <h2>👤 {{ student.name }}</h2>
   <div class="desc">
     الحلقة: {% if student.circle %}{{ student.circle.name }}{% else %}<span style="color:#b45309">بلا حلقة</span>{% endif %}
-    {% if student.circle.teacher %} · الأستاذ: <a href="{% url 'teacher_profile' student.circle.teacher.id %}" class="student-link">{{ student.circle.teacher.name }}</a>{% endif %}
+    {% if student.circle.teacher %} · الأستاذ: <a {% if not is_teacher_account or student.circle.teacher.id == own_teacher_id %}href="{% url 'teacher_profile' student.circle.teacher.id %}"{% endif %} class="student-link">{{ student.circle.teacher.name }}</a>{% endif %}
     {% if student.phone %} · هاتف: {{ student.phone }}{% endif %}
     · منضم منذ {{ student.joined_at|date:"Y-m-d" }}
     · {% if last_sabr %}آخر سبر: {{ last_sabr.date|date:"Y-m-d" }}{% else %}لا يوجد سبر مسجّل{% endif %}

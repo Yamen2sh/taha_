@@ -18,6 +18,8 @@
           if (frame.dataset.contact === 'true') { frame.remove(); frames.delete(key); }
         });
       }
+      // الحفظ عبر fetch لا يُطلق submit: الصفحة الداخلية تضع العلامة على إطارها
+      frames.forEach(f => { if (f.dataset.dirty) { dirty = true; delete f.dataset.dirty; } });
       if (dirty) location.reload();
       dirty = false;
     });

@@ -29,7 +29,7 @@ import datetime
 
 from django.db import connection, transaction
 
-from . import quran
+from . import account_links, quran
 from .models import (
     Teacher, Circle, Student, Attendance, TeacherAttendance,
     Course, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance, Sabr, Recitation,
@@ -65,6 +65,11 @@ _STUDENT_HEADER_ALIASES = {
     'joined': ('تاريخ الانضمام', 'الانضمام'),
     'birth': ('تاريخ الميلاد', 'سنة الميلاد', 'الميلاد'),
     'circle_xid': ('معرّف الحلقة',),
+    'state': ('الحالة',),
+    'withdrawn_at': ('تاريخ الفصل',),
+    'withdrawn_reason': ('سبب الفصل',),
+    'waiting_since': ('في الانتظار منذ',),
+    'parked_at': ('في الحاوية منذ',),
 }
 
 # الشكل الاحتياطي حين لا تكون العناوين معروفة (لا يخسر أعمدة).
@@ -73,6 +78,8 @@ _STUDENT_DEFAULT_COLUMNS = {
     'phone_alt1': 4, 'phone_alt2': 5, 'notes': 6,
     'phone_label': 7, 'phone_alt1_label': 8, 'phone_alt2_label': 9,
     'xid': 0, 'circle_xid': None, 'joined': None, 'birth': None,
+    'state': None, 'withdrawn_at': None, 'withdrawn_reason': None,
+    'waiting_since': None, 'parked_at': None,
 }
 
 
@@ -145,6 +152,15 @@ def _ids(row, i):
     return out
 
 
+def _stamp(val):
+    """طابع زمني من التصدير (ISO)، أو None."""
+    try:
+        moment = datetime.datetime.fromisoformat(_clean(val))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)
+
+
 def _parse_date(val):
     if isinstance(val, datetime.datetime):
         return val.date()
@@ -192,8 +208,18 @@ def import_workbook(wb, mode='merge'):
         return [r for r in wb[name].iter_rows(min_row=2, values_only=True) if r and any(c is not None for c in r)]
 
     results = []
+    cols = _student_columns(wb)
+    links = account_links.snapshot()
+    links += [(_clean(_cell(r, 0)), _xid(r, 1), _clean(_cell(r, 2))) for r in sheet('حسابات الأساتذة')]
+
     with transaction.atomic():
         if replace:
+            outside = (Student.objects.withdrawn() | Student.objects.filter(circle__isnull=True)
+                       | Student.objects.filter(parked_at__isnull=False))
+            if cols['state'] is None and outside.exists():
+                raise ValueError(
+                    f'هذا ملف قديم لا يشمل المفصولين وقائمة الانتظار والحاوية، و«الاستبدال» سيمسحهم '
+                    f'({outside.count()} طالباً). استعمل «الدمج» أو نزّل نسخة جديدة.')
             TeacherDailyAttendance.objects.all().delete()
             CourseTeacherAttendance.objects.all().delete()
             CourseAttendance.objects.all().delete()
@@ -296,19 +322,20 @@ def import_workbook(wb, mode='merge'):
             students_by_name.setdefault(s.name, s)
         s_by_x = {}
         added = 0
-        cols = _student_columns(wb)
         for row in sheet('الطلاب'):
             name = _name(_cell(row, cols['name']))
             circle = circle_ref(_xid(row, cols['circle_xid']), _cell(row, cols['circle']), create=True)
-            if not name or not circle:
+            state = _clean(_cell(row, cols['state']))
+            if not name or (not circle and not state):
                 continue
+            circle_id = circle.id if circle else None
             xid = _xid(row, cols['xid'])
             phone = _clean(_cell(row, cols['phone']))[:PHONE_MAX]
             notes = _clean(_cell(row, cols['notes']))[:TEXT_MAX]
             birth = _parse_date(_cell(row, cols['birth']))
             s = existing_match(Student, xid, name=name)
             if s is None and not (replace and xid is not None):
-                s = students.get((name, circle.id))
+                s = students.get((name, circle_id))
             phones = {
                 'phone': phone,
                 'phone_alt1': _clean(_cell(row, cols['phone_alt1']))[:PHONE_MAX],
@@ -320,11 +347,15 @@ def import_workbook(wb, mode='merge'):
             if s is None:
                 s = Student.objects.create(name=name, circle=circle, notes=notes,
                                            birth_date=birth, **phones)
+                restored = {f: _stamp(_cell(row, cols[f]))
+                            for f in ('withdrawn_at', 'waiting_since', 'parked_at')}
+                restored['withdrawn_reason'] = _clean(_cell(row, cols['withdrawn_reason']))[:200]
                 joined = _parse_date(_cell(row, cols['joined']))
                 if joined:
-                    Student.objects.filter(pk=s.pk).update(joined_at=datetime.datetime(
-                        joined.year, joined.month, joined.day, tzinfo=datetime.timezone.utc))
-                students.setdefault((name, circle.id), s)
+                    restored['joined_at'] = datetime.datetime(
+                        joined.year, joined.month, joined.day, tzinfo=datetime.timezone.utc)
+                Student.objects.filter(pk=s.pk).update(**restored)
+                students.setdefault((name, circle_id), s)
                 students_by_name.setdefault(name, s)
                 added += 1
             else:
@@ -420,7 +451,7 @@ def import_workbook(wb, mode='merge'):
             d = _parse_date(_cell(row, 0))
             kind = _clean(_cell(row, 2))
             circle = circle_ref(_xid(row, 6), _cell(row, 1))
-            if not d or not circle:
+            if not d:
                 continue
             status = _status(_cell(row, 4))
             if kind == 'طالب':
@@ -431,8 +462,9 @@ def import_workbook(wb, mode='merge'):
                     att_objs.append(Attendance(student=s, date=d, status=status))
             elif kind == 'أستاذ':
                 t = teacher_ref(_xid(row, 5), _cell(row, 3))
-                if t and (t.id, circle.id, d) not in tatt_existing:
-                    tatt_existing.add((t.id, circle.id, d))
+                circle_id = circle.id if circle else None          # حلقة محذوفة
+                if t and (t.id, circle_id, d) not in tatt_existing:
+                    tatt_existing.add((t.id, circle_id, d))
                     tatt_objs.append(TeacherAttendance(teacher=t, circle=circle, date=d, status=status))
         Attendance.objects.bulk_create(att_objs, batch_size=1000)
         TeacherAttendance.objects.bulk_create(tatt_objs, batch_size=1000)
@@ -519,5 +551,6 @@ def import_workbook(wb, mode='merge'):
         results.append(('التفقد العام للأساتذة', len(g_objs)))
 
         _reset_pg_sequences()
+        account_links.restore(links)
 
     return results

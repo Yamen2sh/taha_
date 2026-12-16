@@ -31,7 +31,11 @@ class APIDocumentationTests(TestCase):
             response = self.client.get(reverse(name))
             self.assertEqual(response.status_code, 302)
             self.assertIn('next=', response['Location'])
+        # التوثيق للإدارة فقط: حساب الأستاذ يُمنع منه
         self.client.force_login(self.user)
+        self.assertEqual(self.client.get(reverse('swagger_ui')).status_code, 403)
+        self.client.force_login(get_user_model().objects.get_or_create(
+            username='docs-admin', defaults={'is_superuser': True, 'is_staff': True})[0])
         response = self.client.get(reverse('swagger_ui'))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, reverse('openapi_schema'))
@@ -45,7 +49,11 @@ class APIDocumentationTests(TestCase):
         self.assertIsNotNone(finders.find('halaqat/js/api_docs.js'))
 
     def test_schema_matches_registered_paths_and_distinct_auth(self):
+        # التوثيق للإدارة فقط: حساب الأستاذ يُمنع منه
         self.client.force_login(self.user)
+        self.assertEqual(self.client.get(reverse('swagger_ui')).status_code, 403)
+        self.client.force_login(get_user_model().objects.get_or_create(
+            username='docs-admin', defaults={'is_superuser': True, 'is_staff': True})[0])
         response = self.client.get(reverse('openapi_schema'))
         self.assertEqual(response.status_code, 200)
         self.assertIn('no-store', response['Cache-Control'])
@@ -82,7 +90,7 @@ class APIDocumentationTests(TestCase):
     def test_session_write_csrf_works_without_bearer(self):
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.user)
-        response = client.get(reverse('swagger_ui'))
+        response = client.get(reverse('recitation_page'))
         csrf = response.cookies['csrftoken'].value
         url = reverse('teacher_api:circle_attendance', args=[self.student.circle_id])
         payload = json.dumps({'date': timezone.localdate().isoformat(), 'status': 'present',

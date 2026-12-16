@@ -61,7 +61,7 @@
 </div>
 {% elif not circle %}
 <div class="empty-state">
-  لا توجد حلقات بعد. يمكنك إضافة حلقة جديدة من <a href="{% url 'admin_panel' %}" style="color:var(--primary-dark); font-weight:700;">لوحة التحكم</a>.
+  لا توجد حلقات بعد. يمكنك إضافة حلقة جديدة من {% if not is_teacher_account %}<a href="{% url 'admin_panel' %}" style="color:var(--primary-dark); font-weight:700;">لوحة التحكم</a>{% else %}الإدارة{% endif %}.
 </div>
 {% endif %}
 
@@ -116,7 +116,7 @@
     <div class="student-name">
       <div class="avatar teacher-avatar">👨‍🏫</div>
       <div>
-        <a href="{% url 'teacher_profile' teacher.id %}" class="student-link">{{ teacher.name }}</a>
+        <a {% if not is_teacher_account or teacher.id == own_teacher_id %}href="{% url 'teacher_profile' teacher.id %}"{% endif %} class="student-link">{{ teacher.name }}</a>
         <span class="role-tag">{% if teacher_is_substitute %}أستاذ بديل (يوم الربط){% else %}الأستاذ المسؤول{% endif %}</span>
       </div>
     </div>
@@ -174,7 +174,7 @@
       </div>
     </div>
     {% empty %}
-    <div class="empty-state">لا يوجد طلاب في هذه الحلقة بعد. أضِف طلاباً من <a href="{% url 'admin_panel' %}" style="color:var(--primary-dark);font-weight:700">لوحة التحكم</a> أو من لوحة الفرز.</div>
+    <div class="empty-state">لا يوجد طلاب في هذه الحلقة بعد. أضِف طلاباً من {% if not is_teacher_account %}<a href="{% url 'admin_panel' %}" style="color:var(--primary-dark);font-weight:700">لوحة التحكم</a>{% else %}الإدارة{% endif %} أو من لوحة الفرز.</div>
     {% endfor %}
   </div>
 </div>

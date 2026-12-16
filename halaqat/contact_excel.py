@@ -53,6 +53,8 @@ def import_contacts_sheet(workbook, resolve_student, *, update_extras):
         except (TypeError, ValueError, OverflowError):
             raise ValueError(f'ورقة أرقام التواصل: معرّف الطالب أو الأولوية غير صالح في السطر {line}.')
         student = resolve_student(sid, str(name or '').strip(), str(circle or '').strip())
+        if student is False:          # خارج نطاق هذا الاستيراد عمداً
+            continue
         if student is None:
             raise ValueError(f'ورقة أرقام التواصل: تعذّرت مطابقة الطالب في السطر {line}.')
         number, label, key = str(number or '').strip(), str(label or '').strip(), str(key or '').strip()

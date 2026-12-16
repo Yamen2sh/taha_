@@ -1,4 +1,5 @@
 """اختبار عرض صفوف الهواتف داخل سياق الطلب في صفحات الموقع الثلاث."""
+from openpyxl import Workbook
 from io import BytesIO
 from unittest import mock
 
@@ -204,10 +205,13 @@ class PhoneExcelTests(PhonePageTestBase):
         TeacherAccount.objects.create(user=user, teacher=teacher)
         cache_utils.invalidate_reference()
         self.client.force_login(user)
-        wb = self.workbook('phones_export')
+        # صفحة الأرقام الإدارية مغلقة على الأستاذ؛ يعدّل أرقام طلابه من ملفاتهم
+        self.assertEqual(self.client.get(reverse('phones_export', args=['xlsx'])).status_code, 403)
+        wb = Workbook()
+        wb.active.append(self.headers)
         wb.active.append([other.pk, other.name, other_circle.name, '963911111111', None,
                           None, 'ملاحظة معدلة', 'الأب'])
-        self.assertEqual(self.upload(wb).status_code, 200)
+        self.assertEqual(self.upload(wb).status_code, 403)
         other.refresh_from_db()
         self.assertEqual(other.notes, 'ملاحظته')
         self.assertEqual(other.phone, '')

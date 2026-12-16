@@ -230,7 +230,8 @@ def _history_blocks(hist):
     out = []
     for i, week in enumerate(hist.get('weeks') or []):
         out.append({
-            'label': WEEK_LABELS[i] if i < len(WEEK_LABELS) else f'أسبوع {i + 1}',
+            'label': (WEEK_LABELS[back] if (back := len(hist['weeks']) - 1 - i) < len(WEEK_LABELS)
+                      else f'أسبوع {i + 1}'),
             'start': week.get('start').isoformat() if week.get('start') else None,
             'cells': [{'date': c.get('date').isoformat() if c.get('date') else None,
                        'status': c.get('status')} for c in (week.get('cells') or [])],

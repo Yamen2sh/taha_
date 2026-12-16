@@ -29,7 +29,7 @@
   <div class="info">
     <h2>{{ circle.name }}</h2>
     <div class="teacher">
-      {% if day_teacher %}الأستاذ <a href="{% url 'teacher_profile' day_teacher.id %}" class="student-link">{{ day_teacher.name }}</a>
+      {% if day_teacher %}الأستاذ <a {% if not is_teacher_account or day_teacher.id == own_teacher_id %}href="{% url 'teacher_profile' day_teacher.id %}"{% endif %} class="student-link">{{ day_teacher.name }}</a>
         {% if day_teacher_is_substitute %}<span class="mini-tag temp" title="أستاذ بديل في يوم الربط فقط">بديل اليوم</span>{% endif %}
       {% else %}لا يوجد أستاذ محدد{% endif %}
       {% if attendance_rate_30d is not None %} · نسبة الحضور (30 يوم): {{ attendance_rate_30d }}%{% endif %}
@@ -62,7 +62,7 @@
     <div class="student-name">
       <div class="avatar teacher-avatar">👨‍🏫</div>
       <div>
-        <a href="{% url 'teacher_profile' day_teacher.id %}" class="student-link">{{ day_teacher.name }}</a>
+        <a {% if not is_teacher_account or day_teacher.id == own_teacher_id %}href="{% url 'teacher_profile' day_teacher.id %}"{% endif %} class="student-link">{{ day_teacher.name }}</a>
         <span class="role-tag">{% if day_teacher_is_substitute %}أستاذ بديل (يوم الربط){% else %}الأستاذ المسؤول{% endif %}</span>
       </div>
     </div>
@@ -112,7 +112,7 @@
 </div>
 {% else %}
 <div class="empty-state">
-  لا يوجد طلاب في هذه الحلقة بعد. أضف طلاباً من <a href="{% url 'admin_panel' %}" style="color:var(--primary-dark); font-weight:700;">لوحة التحكم</a>.
+  لا يوجد طلاب في هذه الحلقة بعد. أضف طلاباً من {% if not is_teacher_account %}<a href="{% url 'admin_panel' %}" style="color:var(--primary-dark); font-weight:700;">لوحة التحكم</a>{% else %}الإدارة{% endif %}.
 </div>
 {% endif %}
 

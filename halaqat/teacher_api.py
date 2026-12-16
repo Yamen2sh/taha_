@@ -32,7 +32,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from . import cache_utils, views
+from . import cache_utils, throttle, views
 from .models import (Attendance, Circle, Recitation, Student, Teacher,
                      TeacherAttendance)
 from .quran import LAST_PAGE, page_of
@@ -145,8 +145,11 @@ def _unb64(text):
     return base64.urlsafe_b64decode(text + pad)
 
 
-def _secret():
-    return str(getattr(settings, 'SECRET_KEY', '') or '').encode('utf-8')
+def _secret(user_id):
+    """مفتاح التوقيع يشمل كلمة المرور المجزّأة: تغييرها يُسقط كل الرموز السابقة."""
+    from django.contrib.auth import get_user_model
+    password = get_user_model().objects.filter(pk=user_id).values_list('password', flat=True).first() or ''
+    return (str(getattr(settings, 'SECRET_KEY', '') or '') + password).encode('utf-8')
 
 
 def make_token(user_id):
@@ -157,7 +160,7 @@ def make_token(user_id):
         'iat': int(time.time()),
     }, separators=(',', ':'), sort_keys=True).encode('utf-8')
     body = _b64(payload)
-    sig = hmac.new(_secret(), body.encode('ascii'), hashlib.sha256).digest()
+    sig = hmac.new(_secret(int(user_id)), body.encode('ascii'), hashlib.sha256).digest()
     return f'{body}.{_b64(sig)}'
 
 
@@ -167,11 +170,14 @@ def read_token(token):
         return None
     body, _, sig = token.partition('.')
     try:
-        expected = hmac.new(_secret(), body.encode('ascii'), hashlib.sha256).digest()
+        data = json.loads(_unb64(body).decode('utf-8'))
+        claimed = _int(data.get('uid'))
+        if not claimed:
+            return None
+        expected = hmac.new(_secret(claimed), body.encode('ascii'), hashlib.sha256).digest()
         if not hmac.compare_digest(expected, _unb64(sig)):
             return None
-        data = json.loads(_unb64(body).decode('utf-8'))
-    except (ValueError, UnicodeDecodeError, binascii.Error, TypeError):
+    except (ValueError, UnicodeDecodeError, binascii.Error, TypeError, AttributeError, OverflowError):
         return None
     if data.get('v') != _TOKEN_VERSION:
         return None
@@ -234,7 +240,8 @@ def authenticate(request):
         circles = list(Circle.objects.order_by('display_order', 'name', 'id'))
     elif teacher is not None:
         primary = list(Circle.objects.filter(teacher=teacher))
-        substitute = list(Circle.objects.filter(substitute_teacher=teacher).exclude(
+        substitute = list(Circle.objects.filter(substitute_teacher=teacher,
+                                                substitute_date=timezone.localdate()).exclude(
             id__in=[c.id for c in primary]))
         circles = primary + substitute
     else:
@@ -353,18 +360,23 @@ def login(request):
     if not username or not password:
         return _err('أدخل اسم المستخدم وكلمة المرور.')
 
+    if throttle.blocked(request, username):
+        return _err(throttle.MESSAGE, status=429)
     user = django_authenticate(request, username=username, password=password)
     if user is None or not user.is_active:
+        throttle.failed(request, username)
         # رسالة واحدة للحالتين: لا نكشف وجود الحساب
         return _err('اسم المستخدم أو كلمة المرور غير صحيحة.', status=401)
 
+    throttle.succeeded(request, username)
     teacher = getattr(user, 'teacher_account', None)
     teacher = teacher.teacher if teacher else None
     if user.is_superuser:
         circles = list(Circle.objects.order_by('display_order', 'name', 'id'))
     elif teacher is not None:
         circles = list(Circle.objects.filter(teacher=teacher)) or \
-                  list(Circle.objects.filter(substitute_teacher=teacher))
+                  list(Circle.objects.filter(substitute_teacher=teacher,
+                                             substitute_date=timezone.localdate()))
     else:
         return _err('هذا الحساب غير مرتبط بأستاذ — راجع الإدارة.', status=403)
     if not circles:
@@ -609,11 +621,11 @@ def circle_stats(request, auth):
     # التسميع داخل الفترة: عدد السجلات وعدد الآيات (قراءة على الحاضر لا تُحتسب حفظاً)
     rec_rows = (Recitation.objects
                 .filter(student_id__in=ids, date__gte=date_from, date__lte=date_to)
-                .values('student_id', 'kind'))
+                .exclude(kind='reading').exclude(partner_role='listener'))
     rec_count, rec_ayahs = {}, {}
-    for row in rec_rows:
-        sid = row['student_id']
-        rec_count[sid] = rec_count.get(sid, 0) + 1
+    for rec in rec_rows:
+        rec_count[rec.student_id] = rec_count.get(rec.student_id, 0) + 1
+        rec_ayahs[rec.student_id] = rec_ayahs.get(rec.student_id, 0) + (rec.ayah_count or 0)
 
     last_pages = _last_pages(ids)
 
@@ -653,9 +665,8 @@ def circle_stats(request, auth):
     monthly = []
     anchor = date_to.replace(day=1)
     for back in range(3, -1, -1):
-        month = (anchor - datetime.timedelta(days=31 * back)).replace(day=1)
-        if back == 0:
-            month = anchor
+        index = anchor.year * 12 + anchor.month - 1 - back
+        month = datetime.date(index // 12, index % 12 + 1, 1)
         nxt = (month + datetime.timedelta(days=32)).replace(day=1)
         span = [st for _, d, st in records if month <= d < nxt]
         present = sum(1 for st in span if st in ('present', 'late'))
@@ -777,19 +788,12 @@ def recitation_update(request, auth):
     if message:
         return _err(message)
 
-    parsed.pop('partner', None)
-    twin = views._twin_of(rec)
-    with transaction.atomic():
-        for key, value in parsed.items():
-            setattr(rec, key, value)
-        rec.partner_role = 'reciter' if rec.partner_id else (rec.partner_role or '')
-        rec.save()
-        if twin:
-            for key in ('date', 'kind', 'mode', 'from_page', 'to_page', 'surah',
-                        'from_surah', 'from_ayah', 'to_surah', 'to_ayah'):
-                setattr(twin, key, parsed[key])
-            twin.save(update_fields=['date', 'kind', 'mode', 'from_page', 'to_page', 'surah',
-                                     'from_surah', 'from_ayah', 'to_surah', 'to_ayah'])
+    if parsed['partner'] is not None and parsed['partner'].id == rec.student_id:
+        return _err('لا يمكن أن يسرد الطالب مع نفسه')
+    partner = parsed['partner']
+    if partner is not None and not auth.can_use(partner.circle_id):
+        return _err('الطالب المشارك ليس في حلقاتك.', status=403)
+    views._apply_recitation_update(rec, parsed, partner_sent='partner_id' in data)
     cache_utils.invalidate_stats()
     return _ok(recitation=_recitation_json(rec))
 

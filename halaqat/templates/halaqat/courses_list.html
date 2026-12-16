@@ -13,7 +13,7 @@
 </div>
 
 <div class="quick-links">
-  <a href="{% url 'admin_panel' %}" class="btn-secondary">➕ إنشاء دورة/درس جديد</a>
+  {% if not is_teacher_account %}<a href="{% url 'admin_panel' %}" class="btn-secondary">➕ إنشاء دورة/درس جديد</a>{% endif %}
   <a href="{% url 'export_course_attendance_csv' %}?date={{ today|date:'Y-m-d' }}" class="btn-secondary">📤 تصدير حضور اليوم (CSV)</a>
 </div>
 
@@ -30,7 +30,7 @@
     <h3>{{ card.course.name }}</h3>
     <div class="teacher">
       {% if card.course.teachers.all %}
-        {% for teacher in card.course.teachers.all %}<span class="student-link" role="link" onclick="event.preventDefault();event.stopPropagation();location.href='{% url 'teacher_profile' teacher.id %}'">{{ teacher.name }}</span>{% if not forloop.last %}، {% endif %}{% endfor %}
+        {% for teacher in card.course.teachers.all %}<span class="student-link" {% if not is_teacher_account or teacher.id == own_teacher_id %}role="link" onclick="event.preventDefault();event.stopPropagation();location.href='{% url 'teacher_profile' teacher.id %}'"{% endif %}>{{ teacher.name }}</span>{% if not forloop.last %}، {% endif %}{% endfor %}
       {% else %}
         بدون أستاذ محدد
       {% endif %}
@@ -48,7 +48,7 @@
 </div>
 {% else %}
 <div class="empty-state">
-  لا توجد دورات أو دروس إضافية بعد. أنشئ واحدة من <a href="{% url 'admin_panel' %}" style="color:var(--primary-dark); font-weight:700;">لوحة التحكم</a>.
+  لا توجد دورات أو دروس إضافية بعد. أنشئ واحدة من {% if not is_teacher_account %}<a href="{% url 'admin_panel' %}" style="color:var(--primary-dark); font-weight:700;">لوحة التحكم</a>{% else %}الإدارة{% endif %}.
 </div>
 {% endif %}
 

@@ -195,6 +195,17 @@ class Student(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        # إسناد منتظر إلى حلقة (أو إعادته/إخراجه من الحاوية) يُسقط وسم الانتظار، وإلا اختفى من الحضور
+        if self.pk and self.circle_id and self.waiting_since and not self.withdrawn_at and (
+                Student.objects.filter(pk=self.pk)
+                .exclude(circle_id=self.circle_id, withdrawn_at__isnull=True, parked_at__isnull=True)
+                .exists()):
+            self.waiting_since = None
+            if kwargs.get('update_fields') is not None:
+                kwargs['update_fields'] = list(set(kwargs['update_fields']) | {'waiting_since'})
+        super().save(*args, **kwargs)
+
     def withdraw(self, reason=''):
         """فصل الطالب: يبقى السجل والسجلات، ويخرج من الحلقات والحضور."""
         self.withdrawn_at = timezone.now()
@@ -399,7 +410,7 @@ class TeacherAttendance(models.Model):
         ordering = ['-date']
 
     def __str__(self):
-        return f'{self.teacher.name} - {self.circle.name} - {self.date} - {self.get_status_display()}'
+        return f'{self.teacher.name} - {self.circle.name if self.circle else "حلقة محذوفة"} - {self.date} - {self.get_status_display()}'
 
 
 class Course(models.Model):

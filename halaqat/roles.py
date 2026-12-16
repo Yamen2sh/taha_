@@ -10,6 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, HttpResponseForbidden
 from django.shortcuts import redirect
 from django.urls import resolve, Resolver404
+from django.utils import timezone
 
 VIEWER_GROUP = 'مشاهد'
 
@@ -35,6 +36,22 @@ def is_viewer(user):
 
 
 TEACHER_GROUP = 'أستاذ'
+
+# حساب الأستاذ: قائمة سماح. أي صفحة جديدة تبقى مغلقة عليه حتى تُضاف هنا.
+TEACHER_ALLOWED_URLS = {
+    'login', 'logout', 'service_worker', 'help_page', 'home',
+    'circles_list', 'circle_detail', 'save_attendance',
+    'sabr_page', 'sabr_student_info',                      # اطلاع فقط
+    'recitation_page', 'recitation_student_info',
+    'recitation_add', 'recitation_update', 'recitation_delete',
+    'student_profile', 'student_quick_stats', 'student_contacts', 'edit_student',
+    'search_students', 'students_index',
+    'absentees_list', 'export_attendance_csv', 'stats_page', 'export_stats_pdf',
+    'courses_list', 'course_detail', 'save_course_attendance', 'export_course_attendance_csv',
+    'teacher_profile',                                     # ملفه فقط (يُفحص في الصفحة)
+}
+# مسارات تحرس نفسها بصلاحياتها (واجهة REST وتطبيق الأساتذة)
+_TEACHER_API_PREFIXES = ('/api/v1/teacher/', '/api/teacher-app/')
 
 
 def teacher_of(user):
@@ -67,11 +84,13 @@ def scoped_circles(user, circles):
     teacher = teacher_of(user)
     if teacher is None:
         return list(circles)
+    today = timezone.localdate().isoformat()
     allowed = set()
     for c in circles:
         if (c.get('teacher') or {}).get('id') == teacher.id:
             allowed.add(c['id'])
-        if (c.get('substitute') or {}).get('id') == teacher.id:
+        sub = c.get('substitute') or {}
+        if sub.get('id') == teacher.id and sub.get('date') == today:   # بديل ليوم الربط فقط
             allowed.add(c['id'])
     from .models import TeacherAccount
     try:
@@ -92,9 +111,15 @@ def can_use_circle(user, circle_id):
     from .models import Circle, TeacherAccount
     if Circle.objects.filter(pk=circle_id, teacher=teacher).exists():
         return True
-    if Circle.objects.filter(pk=circle_id, substitute_teacher=teacher).exists():
+    if Circle.objects.filter(pk=circle_id, substitute_teacher=teacher,
+                             substitute_date=timezone.localdate()).exists():
         return True
     return TeacherAccount.objects.filter(user=user, teacher__circles__id=circle_id).exists()
+
+
+def can_use_student(user, student):
+    """حساب الأستاذ لا يصل إلا إلى طلاب حلقاته."""
+    return teacher_of(user) is None or can_use_circle(user, student.circle_id)
 
 
 def admin_account_required(view_func):
@@ -144,6 +169,17 @@ class ViewerAccessMiddleware:
             if name not in {'login', 'logout', 'teacher_app_ping'}:
                 text = 'حساب الأستاذ غير مرتبط حالياً؛ راجع الإدارة.'
                 if request.path_info.startswith('/api/') or request.method != 'GET':
+                    return JsonResponse({'ok': False, 'error': text}, status=403)
+                return HttpResponseForbidden(text)
+        if (user is not None and teacher_of(user) is not None
+                and not request.path_info.startswith(_TEACHER_API_PREFIXES)):
+            try:
+                view_name = resolve(request.path_info).view_name     # يشمل النطاق: admin:login ≠ login
+            except Resolver404:
+                view_name = None
+            if view_name is not None and view_name not in TEACHER_ALLOWED_URLS:
+                text = 'هذه الصفحة غير متاحة لحساب الأستاذ'
+                if request.method != 'GET' or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                     return JsonResponse({'ok': False, 'error': text}, status=403)
                 return HttpResponseForbidden(text)
         if user is not None and is_viewer(user):
@@ -224,15 +260,22 @@ def roles_context(request):
     if not (user and user.is_authenticated):
         return {'is_viewer': False}
     is_super = bool(user.is_superuser)
-    is_teacher_account = teacher_of(user) is not None
+    teacher = teacher_of(user)
+    is_teacher_account = teacher is not None
     # صفحة المطور للمدير العام فقط: لا يظهر رابطها لغيره
     more = _NAV_VIEWER_MORE if viewer else [i for i in _NAV_MORE
         if (is_super or i[0] != 'developer_page')
-        and (not is_teacher_account or i[0] not in {'admin_panel', 'withdrawn_students'})]
+        and (not is_teacher_account or i[0] in TEACHER_ALLOWED_URLS)]
+    nav_more = _nav(more)
+    if is_teacher_account:
+        from django.urls import reverse
+        nav_more.insert(0, {'url': reverse('teacher_profile', args=[teacher.id]),
+                            'key': 'teachers', 'icon': '👤', 'label': 'ملفي'})
     return {
+        'own_teacher_id': teacher.id if teacher else None,
         'is_viewer': viewer,
         'is_superuser': is_super,
         'is_teacher_account': is_teacher_account,
         'nav_main': _nav(_NAV_VIEWER_MAIN if viewer else _NAV_MAIN),
-        'nav_more': _nav(more),
+        'nav_more': nav_more,
     }

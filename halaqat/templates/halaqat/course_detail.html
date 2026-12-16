@@ -31,7 +31,7 @@
     <div class="teacher">
       {% if teacher_rows %}
         {% for row in teacher_rows %}
-          الأستاذ <a href="{% url 'teacher_profile' row.teacher.id %}" class="student-link">{{ row.teacher.name }}</a>{% if not forloop.last %}، {% endif %}
+          الأستاذ <a {% if not is_teacher_account or row.teacher.id == own_teacher_id %}href="{% url 'teacher_profile' row.teacher.id %}"{% endif %} class="student-link">{{ row.teacher.name }}</a>{% if not forloop.last %}، {% endif %}
         {% endfor %}
       {% else %}
         بدون أستاذ محدد
@@ -68,7 +68,7 @@
     <div class="student-name">
       <div class="avatar teacher-avatar">👨‍🏫</div>
       <div>
-        <a href="{% url 'teacher_profile' row.teacher.id %}" class="student-link">{{ row.teacher.name }}</a>
+        <a {% if not is_teacher_account or row.teacher.id == own_teacher_id %}href="{% url 'teacher_profile' row.teacher.id %}"{% endif %} class="student-link">{{ row.teacher.name }}</a>
         <span class="role-tag">الأستاذ / المحاضر</span>
       </div>
     </div>
