@@ -309,7 +309,8 @@ class Student(models.Model):
             return None
 
     def last_recitation(self):
-        return self.recitations.order_by('-date', '-id').first()
+        # «المُسرَد له» لم يسمّع شيئاً بنفسه: سجله للعرض فقط ولا يدخل في تقدّمه (آخر صفحة/آخر تسميع)
+        return self.recitations.exclude(partner_role='listener').order_by('-date', '-id').first()
 
     @property
     def last_recited_page(self):
@@ -625,6 +626,8 @@ class Recitation(models.Model):
     to_surah = models.PositiveSmallIntegerField('إلى سورة', null=True, blank=True)
     to_ayah = models.PositiveSmallIntegerField('إلى آية', null=True, blank=True)
     grade = models.CharField('التقدير', max_length=12, choices=GRADE_CHOICES, blank=True, default='')
+    # جزء من صفحة واحدة بالأرباع: 1 = ربع، 2 = نصف، 3 = ثلاثة أرباع (فارغ = صفحة كاملة). لصفحة واحدة فقط.
+    fraction = models.PositiveSmallIntegerField('جزء الصفحة (بالأرباع)', null=True, blank=True)
     # «سرد مع طالب»: يسمّع الطالب سرداً بين يدَي طالب آخر — من أي حلقة، لا يُشترط أن يكونا
     # في حلقة واحدة. السرد يُسجَّل **للطالبين**: سجل لكل واحد، كلٌّ منهما يعرف رفيقه،
     # وله دورٌ (سارد/مُسرد له) وتقدير مستقل. يُحفظ الاسم وقت التسميع أيضاً (partner_name)
@@ -668,9 +671,13 @@ class Recitation(models.Model):
             return
         self.from_surah, self.from_ayah, self.to_surah, self.to_ayah = fs, fa, ts, ta
 
+    FRACTION_LABELS = {1: 'ربع صفحة', 2: 'نصف صفحة', 3: 'ثلاثة أرباع صفحة'}
+
     def save(self, *args, **kwargs):
         if self.from_page and not self.to_page:
             self.to_page = self.from_page
+        if self.fraction and (self.fraction not in self.FRACTION_LABELS or self.from_page != self.to_page):
+            self.fraction = None          # الكسر لا يصحّ إلا لصفحة واحدة
         if self.from_page and self.to_page:
             if self.to_page < self.from_page:
                 self.from_page, self.to_page = self.to_page, self.from_page
@@ -683,6 +690,19 @@ class Recitation(models.Model):
         if self.from_page and self.to_page:
             return self.to_page - self.from_page + 1
         return 0
+
+    @property
+    def page_amount(self):
+        """مقدار ما سُمِّع بالصفحات (قد يكون كسراً: 0.25 / 0.5 / 0.75)."""
+        if self.fraction and self.fraction in self.FRACTION_LABELS and self.from_page == self.to_page:
+            return self.fraction / 4
+        return self.page_span
+
+    @property
+    def amount_display(self):
+        if self.fraction in self.FRACTION_LABELS and self.from_page == self.to_page:
+            return self.FRACTION_LABELS[self.fraction]
+        return f'{self.page_span} صفحة' if self.page_span else ''
 
     @property
     def surah_name(self):
@@ -703,7 +723,8 @@ class Recitation(models.Model):
         if self.mode == 'surah' and self.surah and self.from_page:
             return surah_pages_display(self.surah, self.from_page, self.to_page or self.from_page)
         if self.from_page and self.to_page:
-            return page_range_display(self.from_page, self.to_page)
+            text = page_range_display(self.from_page, self.to_page)
+            return f'{text} ({self.FRACTION_LABELS[self.fraction]})' if self.fraction in self.FRACTION_LABELS and self.from_page == self.to_page else text
         from .quran import format_range
         return format_range(self.from_surah, self.from_ayah, self.to_surah, self.to_ayah)
 

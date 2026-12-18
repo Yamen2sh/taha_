@@ -81,7 +81,7 @@ def home(request):
                    .exclude(kind='reading').exclude(partner_role='listener'))
     recitation = {'count': recitations.count(),
                   'students': recitations.values('student_id').order_by().distinct().count(),
-                  'pages': sum(r.page_span for r in recitations.only('from_page', 'to_page'))}
+                  'pages': _tidy_pages(sum(r.page_amount for r in recitations.only('from_page', 'to_page', 'fraction')))}
 
     def bounded_int(name, default, minimum, maximum):
         try:
@@ -1412,8 +1412,8 @@ def _student_month_grid(student, days=28):
 
     # صفحات التسميع لكل يوم (مجموع نطاق الصفحات)
     pages_by_date = defaultdict(int)
-    for rec in Recitation.objects.filter(student=student, date__gte=start, date__lte=today):
-        pages_by_date[rec.date] += rec.page_span or 0
+    for rec in Recitation.objects.filter(student=student, date__gte=start, date__lte=today).exclude(partner_role='listener'):
+        pages_by_date[rec.date] += rec.page_amount or 0
     # أسابير كل يوم
     sabr_by_date = dict(Sabr.objects.filter(student=student, date__gte=start, date__lte=today)
                         .values('date').annotate(n=Count('id')).values_list('date', 'n'))
@@ -3929,7 +3929,8 @@ def _recitation_item(r, today):
         'days_ago': (today - r.date).days,
         'kind': r.kind, 'kind_display': r.get_kind_display(),
         'mode': r.mode or 'pages',
-        'from_page': r.from_page, 'to_page': r.to_page, 'pages': r.page_span,
+        'from_page': r.from_page, 'to_page': r.to_page, 'pages': _tidy_pages(r.page_amount),
+        'fraction': r.fraction, 'amount_display': r.amount_display,
         'surah': r.surah, 'surah_name': r.surah_name,
         'from_surah': r.from_surah, 'from_ayah': r.from_ayah,
         'to_surah': r.to_surah, 'to_ayah': r.to_ayah,
@@ -3953,8 +3954,9 @@ def _recitation_payload(student, on_date=None):
         'student': {'id': student.id, 'name': student.name,
                     'circle': student.circle.name if student.circle else 'بلا حلقة', 'circle_id': student.circle_id},
         'history': items,
-        'last': items[0] if items else None,
+        'last': next((i for i in items if i['partner_role'] != 'listener'), None),   # المُسرَد له ليس تسميعاً له
         'last_new_page': _last_recited_page(student),   # لأول صفحة غير مسمّعة
+        'new_partial': _new_partial_page(student),       # صفحة حفظ ناقصة (بالأرباع) يجب إكمالها أولاً
         'total': qs.count(),
     }
     if on_date:
@@ -3968,9 +3970,69 @@ def _last_recited_page(student):
     فمنها يُحسب أول صفحة غير مسمّعة للحفظ الجديد. None إن لم يحفظ شيئاً بعد.
     """
     from django.db.models import Max
-    last = (student.recitations.filter(kind='new').exclude(mode='surah')
+    last = (student.recitations.filter(kind='new').exclude(partner_role='listener').exclude(mode='surah')
             .aggregate(m=Max('to_page')).get('m'))
     return last or None
+
+
+def _tidy_pages(value):
+    """عدد صفحات صحيح إن كان صحيحاً، وإلا كسر (0.5 …) — لعرض «2» لا «2.0»."""
+    return int(value) if float(value).is_integer() else value
+
+
+def _new_quarters_by_page(student):
+    """{صفحة: أرباع محفوظة حفظاً جديداً (1–4)} من تسجيلات وضع الصفحات (المُسرَد له لا يُحتسب)."""
+    done = {}
+    rows = (student.recitations.filter(kind='new', mode='pages', from_page__isnull=False)
+            .exclude(partner_role='listener').values_list('from_page', 'to_page', 'fraction'))
+    for fp, tp, fr in rows:
+        tp = tp or fp
+        if fr in Recitation.FRACTION_LABELS and fp == tp:
+            done[fp] = min(4, done.get(fp, 0) + fr)
+        else:
+            for p in range(fp, tp + 1):
+                done[p] = 4
+    return done
+
+
+def _new_partial_page(student):
+    """{'page': P, 'remaining': r, 'label': …} إن كانت آخر صفحة حفظ ناقصة، وإلا None."""
+    done = _new_quarters_by_page(student)
+    if not done:
+        return None
+    last = max(done)
+    if done[last] >= 4:
+        return None
+    rem = 4 - done[last]
+    return {'page': last, 'remaining': rem, 'label': Recitation.FRACTION_LABELS[rem]}
+
+
+def _check_new_pages(student, from_page, to_page, fraction):
+    """
+    «الحفظ الجديد» بالصفحات لا يكرر ولا يتخطّى: يبدأ بعد آخر صفحة مكتملة.
+    إن كانت آخر صفحة ناقصة (ربع/نصف…) فلا يُسجَّل إلا الباقي منها بما لا يزيد عن المتبقي.
+    يعيد نص الخطأ أو None.
+    """
+    done = _new_quarters_by_page(student)
+    if not done:
+        return None
+    last_end = max(done)
+    nxt = min(last_end + 1, quran.LAST_PAGE)
+    if done[last_end] < 4:
+        rem = 4 - done[last_end]
+        label = Recitation.FRACTION_LABELS[rem]
+        if from_page != last_end or to_page != last_end or not fraction:
+            return (f'أكمل الصفحة {last_end} أولاً: بقي منها {label} — '
+                    f'سجّلها بالجزء المتبقي ثم انتقل للصفحة {nxt}')
+        if fraction > rem:
+            return f'الصفحة {last_end} بقي منها {label} فقط — لا يمكن تسجيل أكثر من ذلك'
+        return None
+    if from_page <= last_end:
+        return (f'الحفظ الجديد يبدأ بعد الصفحة المسمّعة الأخيرة ({last_end}) — '
+                f'ابدأ من الصفحة {nxt} فما بعدها')
+    if from_page > last_end + 1:
+        return f'لا تتخطَّ صفحة: التالية للحفظ بعد الصفحة {last_end} هي {nxt}'
+    return None
 
 
 def _parse_recitation_post(request, student=None):
@@ -4029,6 +4091,15 @@ def _parse_recitation_post(request, student=None):
         if not (first_pg <= from_page <= last_pg and first_pg <= to_page <= last_pg):
             return None, f'صفحات سورة {quran.SURAH_NAME[surah]} هي {first_pg}–{last_pg}'
 
+    fraction = _int('fraction') or None
+    if fraction is not None:
+        if mode != 'pages':
+            return None, 'ربع/نصف الصفحة متاح في وضع الصفحات فقط'
+        if fraction not in Recitation.FRACTION_LABELS:
+            return None, 'جزء الصفحة غير صالح (ربع أو نصف أو ثلاثة أرباع)'
+        if from_page != to_page:
+            return None, 'ربع/نصف الصفحة يخص صفحة واحدة فقط'
+
     fs, fa = quran.page_start(from_page)
     ts, ta = quran.page_end(to_page)
     err = quran.validate_range(fs, fa, ts, ta)
@@ -4041,17 +4112,12 @@ def _parse_recitation_post(request, student=None):
     # فيُمنع فقط تكرار السورة نفسها على الصفحات نفسها.
     if kind == 'new' and student is not None and mode == 'surah':
         if student.recitations.filter(kind='new', mode='surah', surah=surah,
-                                      from_page__lte=to_page, to_page__gte=from_page).exists():
+                                      from_page__lte=to_page, to_page__gte=from_page).exclude(partner_role='listener').exists():
             return None, f'سورة {quran.SURAH_NAME[surah]} مسجّلة حفظاً من قبل — استخدم «مراجعة»'
     elif kind == 'new' and student is not None:
-        last_end = _last_recited_page(student)
-        if last_end:
-            if from_page <= last_end:
-                return None, (f'الحفظ الجديد يبدأ بعد الصفحة المسمّعة الأخيرة ({last_end}) — '
-                              f'ابدأ من الصفحة {min(last_end + 1, quran.LAST_PAGE)} فما بعدها')
-            if from_page > last_end + 1:
-                return None, (f'لا تتخطَّ صفحة: التالية للحفظ بعد الصفحة {last_end} هي '
-                              f'{min(last_end + 1, quran.LAST_PAGE)}')
+        err = _check_new_pages(student, from_page, to_page, fraction)
+        if err:
+            return None, err
 
     grade = post.get('grade') or ''
     if grade and grade not in dict(Recitation.GRADE_CHOICES):
@@ -4075,7 +4141,7 @@ def _parse_recitation_post(request, student=None):
 
     return {
         'date': d, 'kind': kind, 'grade': grade, 'mode': mode,
-        'from_page': from_page, 'to_page': to_page,
+        'from_page': from_page, 'to_page': to_page, 'fraction': fraction,
         'surah': surah if mode == 'surah' else None,
         'from_surah': fs, 'from_ayah': fa, 'to_surah': ts, 'to_ayah': ta,
         'partner': partner, 'partner_name': partner_name,
@@ -4115,12 +4181,12 @@ def recitation_page(request):
     attendance_by = {}
     if ids:
         # آخر تسميع لكل طالب: أحدث تاريخ ثم أكبر معرّف في ذلك اليوم (استعلامان صغيران بدل جلب كل السجلات)
-        latest = dict(Recitation.objects.filter(student_id__in=ids).order_by()
+        latest = dict(Recitation.objects.filter(student_id__in=ids).exclude(partner_role='listener').order_by()
                       .values('student_id').annotate(d=Max('date')).values_list('student_id', 'd'))
-        for r in Recitation.objects.filter(student_id__in=ids, date__in=set(latest.values())).order_by('id'):
+        for r in Recitation.objects.filter(student_id__in=ids, date__in=set(latest.values())).exclude(partner_role='listener').order_by('id'):
             if latest.get(r.student_id) == r.date:
                 last_by[r.student_id] = r
-        for r in Recitation.objects.filter(student_id__in=ids, date=selected_date).order_by('id'):
+        for r in Recitation.objects.filter(student_id__in=ids, date=selected_date).exclude(partner_role='listener').order_by('id'):
             day_by[r.student_id].append(r)
         attendance_by = dict(Attendance.objects.filter(
             student_id__in=ids, date=selected_date).values_list('student_id', 'status'))
@@ -4159,7 +4225,7 @@ def recitation_page(request):
 
     # أول صفحة غير مسمّعة لكل طالب: من آخر صفحة في **حفظه** (المراجعة لا تُحسب)،
     # فلا يُدخل في «حفظ جديد» صفحة سمّعها سابقاً.
-    last_new = dict(Recitation.objects.filter(student_id__in=ids, kind='new')
+    last_new = dict(Recitation.objects.filter(student_id__in=ids, kind='new').exclude(partner_role='listener')
                     .order_by().values('student_id').annotate(m=Max('to_page'))
                     .values_list('student_id', 'm')) if ids else {}
     unrecited = {}
@@ -4245,7 +4311,7 @@ def recitation_add(request, student_id):
                 mode=data['mode'], from_page=data['from_page'], to_page=data['to_page'],
                 surah=data.get('surah'),
                 from_surah=data['from_surah'], from_ayah=data['from_ayah'],
-                to_surah=data['to_surah'], to_ayah=data['to_ayah'],
+                to_surah=data['to_surah'], to_ayah=data['to_ayah'], fraction=data.get('fraction'),
                 partner=student, partner_name=student.name[:150],
                 partner_role='listener', notes=twin_notes,
             )
@@ -4256,7 +4322,7 @@ def recitation_add(request, student_id):
 
 
 _SHARED_RECITATION_FIELDS = ('date', 'kind', 'mode', 'from_page', 'to_page', 'surah',
-                             'from_surah', 'from_ayah', 'to_surah', 'to_ayah')
+                             'from_surah', 'from_ayah', 'to_surah', 'to_ayah', 'fraction')
 
 
 def _apply_recitation_update(rec, data, partner_sent):
@@ -4496,7 +4562,7 @@ def withdrawn_students_page(request):
 
     rows = []
     for s in qs:
-        rec = s.recitations.order_by('-date', '-id').values_list('date', 'to_page', 'to_surah', 'to_ayah').first()
+        rec = s.recitations.exclude(partner_role='listener').order_by('-date', '-id').values_list('date', 'to_page', 'to_surah', 'to_ayah').first()
         last_page = None
         if rec:
             try:
@@ -4636,7 +4702,7 @@ def _sort_export_data():
 
     circles = cache_utils.circles()
     last = {}
-    for sid, date, to_page, ts, ta in (Recitation.objects.order_by()
+    for sid, date, to_page, ts, ta in (Recitation.objects.exclude(partner_role='listener').order_by()
             .values_list('student_id', 'date', 'to_page', 'to_surah', 'to_ayah')):
         cur = last.get(sid)
         if cur is None or date > cur[0]:

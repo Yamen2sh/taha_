@@ -233,6 +233,16 @@
           <button type="button" class="rc-step" data-step="1" data-for="rc-to-page" aria-label="صفحة أكثر">+</button>
           <span class="rc-max" id="rc-to-info"></span>
         </div>
+        {# جزء الصفحة: يظهر عند اختيار صفحة واحدة فقط #}
+        <div class="rc-frac" id="rc-frac-row" hidden>
+          <span class="rc-lbl">المقدار</span>
+          <div class="rc-seg" id="rc-frac" role="radiogroup" aria-label="مقدار الصفحة">
+            <button type="button" role="radio" data-v="0" class="on" aria-checked="true">صفحة كاملة</button>
+            <button type="button" role="radio" data-v="1" aria-checked="false">¼ ربع</button>
+            <button type="button" role="radio" data-v="2" aria-checked="false">½ نصف</button>
+            <button type="button" role="radio" data-v="3" aria-checked="false">¾ ثلاثة أرباع</button>
+          </div>
+        </div>
       </div>
 
       {# وضع أسماء السور (آخر جزأين) #}
@@ -242,7 +252,8 @@
           <select id="rc-surah" aria-label="السورة"></select>
         </div>
         <div class="rc-pags" id="rc-surah-pages"></div>
-        <div class="rc-point">
+        <div class="rc-pgbtns" id="rc-surah-btns" role="group" aria-label="صفحات السورة (يمكن اختيار أكثر من صفحة)"></div>
+        <div class="rc-point" id="rc-s-selects" hidden>
           <span class="rc-lbl">من</span>
           <select id="rc-s-p1" aria-label="من صفحة (داخل السورة)"></select>
           <span class="rc-lbl">إلى</span>
@@ -262,6 +273,7 @@
         <span class="rc-lbl">🗣 يسرد مع</span>
         <input type="search" id="rc-partner-q" placeholder="ابحث باسم الطالب…" autocomplete="off"
                aria-label="ابحث عن الطالب الذي يسرد معه">
+        <small id="rc-partner-hint" class="rc-lbl" aria-live="polite"></small>
         <select id="rc-partner" aria-label="يسرد مع الطالب">
           <option value="">— بدون —</option>
         </select>

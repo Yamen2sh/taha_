@@ -33,6 +33,9 @@
   let cur = null;              // بيانات الطالب المفتوح
   let editingId = null;        // معرّف التسميع قيد التعديل
   let mode = 'pages';          // pages | surah
+  let fraction = 0;            // 0 = صفحة كاملة، 1/2/3 = ربع/نصف/ثلاثة أرباع (لصفحة واحدة)
+  let pageSel = new Set();     // صفحات السورة المحدّدة في وضع أسماء السور (اختيار متعدد)
+  const FRAC_LABEL = {1: 'ربع صفحة', 2: 'نصف صفحة', 3: 'ثلاثة أرباع صفحة'};
 
   /* ───────── أدوات ───────── */
   async function api(url, body) {
@@ -119,15 +122,47 @@
     const opts = set.pages.map((p, i) => `<option value="${p}">${ord(i + 1)} — ص ${p}</option>`).join('');
     $('rc-s-p1').innerHTML = opts;
     $('rc-s-p2').innerHTML = opts;
-    $('rc-s-p2').value = set.pages[Math.min(1, set.pages.length - 1)];
+    $('rc-s-p1').value = set.pages[0];
+    $('rc-s-p2').value = set.pages[0];
+    pageSel = new Set([set.pages[0]]);
     $('rc-surah-pages').textContent = set.pages.length > 1
       ? `صفحات ${set.name}: ${set.pages[0]}–${set.pages[set.pages.length - 1]}`
       : `صفحة ${set.name}: ${set.pages[0]}`;
   }
+  /* أزرار صفحات السورة: اختيار متعدد، وتُترجم إلى من/إلى (ومقاطع منفصلة إن لم تتصل) */
+  function paintSurahBtns() {
+    const set = SET_BY_N[parseInt($('rc-surah').value, 10)];
+    const box = $('rc-surah-btns');
+    if (!set || !box) return;
+    box.innerHTML = set.pages.map((p, i) =>
+      `<button type="button" data-p="${p}" class="${pageSel.has(p) ? 'on' : ''}" aria-pressed="${pageSel.has(p)}">${ord(i + 1)}<small>ص ${p}</small></button>`).join('');
+  }
+  $('rc-surah-btns').addEventListener('click', e => {
+    const b = e.target.closest('button[data-p]');
+    if (!b) return;
+    const p = parseInt(b.dataset.p, 10);
+    if (pageSel.has(p)) { if (pageSel.size > 1) pageSel.delete(p); } else pageSel.add(p);
+    const sorted = [...pageSel].sort((a, c) => a - c);
+    $('rc-s-p1').value = sorted[0];
+    $('rc-s-p2').value = sorted[sorted.length - 1];
+    refresh();
+  });
+  /* مقاطع متصلة من الصفحات المحدّدة: [[من، إلى], …] */
+  function surahRuns() {
+    const set = SET_BY_N[parseInt($('rc-surah').value, 10)];
+    if (!set) return [];
+    const runs = [];
+    set.pages.forEach(p => {
+      if (!pageSel.has(p)) return;
+      const last = runs[runs.length - 1];
+      if (last && set.pages.indexOf(p) === set.pages.indexOf(last[1]) + 1) last[1] = p; else runs.push([p, p]);
+    });
+    return runs;
+  }
   $('rc-surah').addEventListener('change', () => { fillSurahPages(); refresh(); });
   $('rc-s-p1').addEventListener('change', () => {
     // «إلى» تتبع «من» تلقائياً حتى يغيّرها المستخدم
-    if ($('rc-s-p2').value < $('rc-s-p1').value) $('rc-s-p2').value = $('rc-s-p1').value;
+    if (parseInt($('rc-s-p2').value, 10) < parseInt($('rc-s-p1').value, 10)) $('rc-s-p2').value = $('rc-s-p1').value;
     refresh();
   });
   $('rc-s-p2').addEventListener('change', refresh);
@@ -148,6 +183,14 @@
     refresh();
   });
 
+  $('rc-frac').addEventListener('click', e => {
+    const b = e.target.closest('button[data-v]');
+    if (!b) return;
+    fraction = parseInt(b.dataset.v, 10) || 0;
+    segSet($('rc-frac'), String(fraction));
+    refresh();
+  });
+
   $('rc-continue').addEventListener('click', () => {
     const nxt = nextPageAfterLast();
     if (!nxt) return;
@@ -161,6 +204,8 @@
       setMode('pages');
       $('rc-from-page').value = nxt.page;
       $('rc-to-page').value = nxt.page;
+      fraction = nxt.fraction || 0;
+      segSet($('rc-frac'), String(fraction));
     }
     segSet($('rc-kind'), 'new');
     refresh();
@@ -168,6 +213,8 @@
 
   /* الصفحة التي تلي آخر تسميع (للتكملة) — وإن دخلنا آخر جزأين فباسم السورة */
   function nextPageAfterLast() {
+    const part = cur && cur.new_partial;
+    if (part) return {mode: 'pages', page: part.page, fraction: part.remaining};
     const l = cur && cur.last;
     if (!l) return null;
     const lastPage = l.to_page;
@@ -195,6 +242,9 @@
     const box = $('rc-preview');
     if (mode === 'pages') {
       const r = currentRange();
+      const single = !!r.from && r.from === r.to;
+      if (!single && fraction) { fraction = 0; segSet($('rc-frac'), '0'); }
+      $('rc-frac-row').hidden = !single;
       $('rc-from-info').textContent = r.from ? pageLabel(r.from) : '';
       $('rc-to-info').textContent = r.to ? pageLabel(r.to) : '';
       if (!r.from) { box.className = 'rc-preview'; box.textContent = ''; return; }
@@ -202,22 +252,31 @@
       const b1 = PAGE[r.from], b2 = PAGE[r.to];
       const count = r.to - r.from + 1;
       box.className = 'rc-preview ok';
-      box.innerHTML = `📖 <b>صفحة ${r.from === r.to ? r.from : r.from + '–' + r.to}</b> · ${count} صفحة`
+      box.innerHTML = `📖 <b>صفحة ${r.from === r.to ? r.from : r.from + '–' + r.to}</b> · ${fraction ? FRAC_LABEL[fraction] : count + ' صفحة'}`
         + (b1 && b2 ? ` <span style="color:#9c8a71">(${esc((BY_N[b1.fs] || {}).name || '')} ${b1.fa} ← ${esc((BY_N[b2.ts] || {}).name || '')} ${b2.ta})</span>` : '');
     } else {
       const r = currentRange();
       const set = SET_BY_N[r.surah];
+      // مزامنة الأزرار مع من/إلى إن تغيّرا من الخارج (تكملة/تعديل سجل)
+      const sorted = [...pageSel].sort((a, c) => a - c);
+      if (set && (!sorted.length || sorted[0] !== r.from || sorted[sorted.length - 1] !== r.to)) {
+        pageSel = new Set(set.pages.filter(p => p >= r.from && p <= r.to));
+      }
+      paintSurahBtns();
       box.className = 'rc-preview ok';
       const o1 = set ? set.pages.indexOf(r.from) + 1 : 0;
       const o2 = set ? set.pages.indexOf(r.to) + 1 : 0;
       const label = o1 === o2 ? `الصفحة ${ord(o1)}` : `${ord(o1)} و${ord(o2)}`;
-      box.innerHTML = `📚 <b>${esc((set || {}).name || '')} — ${label}</b> · ${r.to - r.from + 1} صفحة`;
+      const runs = surahRuns();
+      const extra = runs.length > 1 ? ` · ${runs.length} مقاطع منفصلة تُسجَّل معاً` : '';
+      box.innerHTML = `📚 <b>${esc((set || {}).name || '')} — ${label}</b> · ${pageSel.size} صفحة${extra}`;
     }
   }
 
   /* أول صفحة غير مسمّعة: من آخر صفحة في **حفظه** (المراجعة لا تُحتسب) */
   function firstUnrecited() {
     if (!cur) return 1;
+    if (cur.new_partial) return cur.new_partial.page;     // صفحة ناقصة تُكمَّل أولاً
     const v = UNRECITED[String(cur.student.id)];
     if (v) return v;
     const ln = cur.last_new_page;
@@ -237,17 +296,35 @@
     if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
   }
 
-  /* بحث داخل قائمة السرد */
+  /* توحيد النص العربي للبحث: بلا تشكيل ولا تطويل، والهمزات والياء/الألف المقصورة والتاء المربوطة */
+  function normAr(s) {
+    return String(s || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+      .replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  /* بحث داخل قائمة السرد: نعيد بناء الخيارات من القائمة الكاملة بدل إخفائها
+     (خاصية hidden على <option> تتجاهلها قوائم أندرويد وiOS فتظهر كل الأسماء). */
   function filterPartners(q) {
     const sel = $('rc-partner');
     if (!sel) return;
-    q = (q || '').trim();
-    [...sel.options].forEach(o => {
-      if (!o.value) return;
-      o.hidden = !!q && !o.textContent.includes(q);
-    });
-    const first = [...sel.options].find(o => o.value && !o.hidden);
-    if (first && q) sel.value = first.value;
+    const me = cur ? String(cur.student.id) : '';
+    const words = normAr(q).split(' ').filter(Boolean);
+    const keepVal = sel.value;
+    const keepOpt = keepVal ? [...sel.options].find(o => o.value === keepVal) : null;
+    const hits = PARTNERS.filter(p => String(p.id) !== me &&
+      (!words.length || words.every(w => normAr(p.name + ' ' + (p.circle || '')).includes(w))));
+    sel.innerHTML = '<option value="">— بدون —</option>' + hits
+      .map(p => `<option value="${p.id}">${esc(p.name)}${p.circle ? ' — ' + esc(p.circle) : ''}</option>`)
+      .join('');
+    if (words.length) {
+      if (hits.length) sel.value = String(hits[0].id);
+    } else if (keepOpt) {
+      if (![...sel.options].some(o => o.value === keepVal)) sel.add(new Option(keepOpt.textContent, keepVal));
+      sel.value = keepVal;
+    }
+    const hint = $('rc-partner-hint');
+    if (hint) hint.textContent = words.length ? (hits.length ? hits.length + ' نتيجة' : 'لا نتائج') : '';
   }
 
   /* ───────── النافذة ───────── */
@@ -279,6 +356,8 @@
     $('rc-to-page').value = first;
     $('rc-from-page').min = first;
     $('rc-to-page').min = first;
+    fraction = cur && cur.new_partial ? cur.new_partial.remaining : 0;
+    segSet($('rc-frac'), String(fraction));
     if ($('rc-partner')) $('rc-partner').value = '';
     if ($('rc-partner-q')) $('rc-partner-q').value = '';
     fillPartners();
@@ -303,7 +382,9 @@
     if (hint) {
       hint.hidden = !isNew;
       hint.innerHTML = isNew
-        ? `🔒 <b>حفظ جديد</b>: يُدخل فقط ما لم يُسمَّع — تبدأ من <b>صفحة ${first}</b> وتتدرّج بلا تخطٍّ. للمراجعة أو القراءة اختر النوع أعلاه.`
+        ? (cur && cur.new_partial
+            ? `🔒 <b>حفظ جديد</b>: بقي من <b>صفحة ${cur.new_partial.page}</b> ${esc(cur.new_partial.label)} — أكملها أولاً ثم تنتقل للتالية.`
+            : `🔒 <b>حفظ جديد</b>: يُدخل فقط ما لم يُسمَّع — تبدأ من <b>صفحة ${first}</b> وتتدرّج بلا تخطٍّ. للمراجعة أو القراءة اختر النوع أعلاه.`)
         : '';
     }
   }
@@ -344,6 +425,8 @@
       setMode('pages');
       $('rc-from-page').value = x.from_page || '';
       $('rc-to-page').value = x.to_page || x.from_page || '';
+      fraction = x.fraction || 0;
+      segSet($('rc-frac'), String(fraction));
     }
     segSet($('rc-kind'), x.kind);
     segSet($('rc-grade'), x.grade || '');
@@ -402,12 +485,23 @@
     }
     if (!editingId) body.client_uid = (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
     if (r.mode === 'surah') body.surah = r.surah;
+    if (r.mode === 'pages' && fraction && r.from === r.to) body.fraction = fraction;
+    // وضع السور: صفحات غير متصلة تُسجَّل كل مجموعة متصلة منها كسجل مستقل (في طلب واحد بعد الآخر)
+    const runs = (r.mode === 'surah' && !editingId) ? surahRuns() : [];
     const btn = $('rc-save');
     btn.disabled = true;
     const orig = btn.innerHTML;
     btn.innerHTML = '<span class="btn-spinner"></span> جاري الحفظ…';
     try {
-      const data = await api(urlOf(editingId ? U.update : U.add, editingId || cur.student.id), body);
+      let data;
+      if (runs.length > 1) {
+        for (let i = 0; i < runs.length; i++) {
+          data = await api(urlOf(U.add, cur.student.id),
+            Object.assign({}, body, {from_page: runs[i][0], to_page: runs[i][1], client_uid: body.client_uid + '-' + i}));
+        }
+      } else {
+        data = await api(urlOf(editingId ? U.update : U.add, editingId || cur.student.id), body);
+      }
       applyPayload(data);
       toast(editingId ? 'تم تعديل التسميع ✓' : 'تم حفظ التسميع ✓', 'success');
       resetForm();

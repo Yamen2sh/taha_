@@ -125,7 +125,7 @@ class CircleAPIView(_Scoped):
 
         # آخر صفحة مسمّعة + آخر تسميع/سبر لكل طالب
         last_rec = {}
-        for r in (Recitation.objects.filter(student_id__in=ids)
+        for r in (Recitation.objects.filter(student_id__in=ids).exclude(partner_role='listener')
                   .order_by('student_id', '-date', '-id')
                   .values('student_id', 'date', 'to_page', 'to_surah', 'to_ayah')):
             sid = r['student_id']

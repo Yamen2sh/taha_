@@ -127,6 +127,8 @@ TELEGRAM_LOG_ADMIN_ACTIONS = True
 # ══════════════════════════════════════════════════════════════
 WAHA_RENDER_URL = os.environ.get('WAHA_RENDER_URL', '')
 WAHA_API_KEY    = os.environ.get('WAHA_API_KEY', '')
+# اسم جلسة WAHA: في النسخة المجانية (Core) يجب أن يكون default، وفي Plus أي اسم أنشأتَه (الافتراضي القديم: taha)
+WAHA_SESSION    = os.environ.get('WAHA_SESSION', 'taha')
 
 # ══════════════════════════════════════════════════════════════
 #  إعدادات Django الثابتة

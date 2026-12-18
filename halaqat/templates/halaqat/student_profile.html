@@ -83,7 +83,7 @@
       <tbody>
         {% for x in recitation.items %}<tr>
           <td style="white-space:nowrap">{{ x.date|date:"Y-m-d" }}</td>
-          <td>{{ x.range_display }} <span class="cmp-sub">({% if x.page_span %}{{ x.page_span }} صفحة{% else %}{{ x.ayah_count }} آية{% endif %})</span></td>
+          <td>{{ x.range_display }} <span class="cmp-sub">({% if x.page_span %}{{ x.amount_display }}{% else %}{{ x.ayah_count }} آية{% endif %})</span></td>
           <td>{{ x.get_kind_display }}</td>
           <td>{{ x.get_grade_display|default:"—" }}</td>
           <td style="white-space:pre-wrap">{{ x.notes_display|default:"—" }}</td>

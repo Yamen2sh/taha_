@@ -106,12 +106,11 @@ def students_search_rows():
     استعلام واحد يُخزَّن في الذاكرة ويُبطَل عند أي تعديل على الطلاب أو التسميع.
     """
     def build():
-        from .models import Student
+        from .models import Student, Recitation
         last = {}
-        for sid, rid, date, to_page, ts, ta in (Student.objects.active().filter(recitations__isnull=False)
-                .order_by()
-                .values_list('id', 'recitations__id', 'recitations__date',
-                             'recitations__to_page', 'recitations__to_surah', 'recitations__to_ayah')):
+        # سجلات «المُسرَد له» لا تُحتسب تسميعاً لصاحبها (تُستثنى هنا على جدول التسميع نفسه)
+        for sid, rid, date, to_page, ts, ta in (Recitation.objects.exclude(partner_role='listener').order_by()
+                .values_list('student_id', 'id', 'date', 'to_page', 'to_surah', 'to_ayah')):
             cur = last.get(sid)
             if cur is None or (date, rid) > (cur[0], cur[1]):
                 last[sid] = (date, rid, to_page, ts, ta)

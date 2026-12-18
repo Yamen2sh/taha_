@@ -303,7 +303,7 @@ def _last_pages(student_ids):
     """آخر صفحة مسمّعة لكل طالب (من حقل to_page، وإلا من نهاية النطاق)."""
     out = {}
     rows = (Recitation.objects
-            .filter(student_id__in=student_ids, kind='new')
+            .filter(student_id__in=student_ids, kind='new').exclude(partner_role='listener')
             .order_by('student_id', '-date', '-id')
             .values('student_id', 'to_page', 'to_surah', 'to_ayah'))
     for row in rows:
@@ -332,6 +332,7 @@ def _recitation_json(rec, today=None):
         'mode': rec.mode or 'pages',
         'from_page': rec.from_page,
         'to_page': rec.to_page,
+        'fraction': rec.fraction,
         'surah': rec.surah,
         'surah_name': rec.surah_name,
         'range_display': rec.range_display,
@@ -756,7 +757,7 @@ def recitation_add(request, auth):
                 mode=parsed['mode'], from_page=parsed['from_page'], to_page=parsed['to_page'],
                 surah=parsed.get('surah'),
                 from_surah=parsed['from_surah'], from_ayah=parsed['from_ayah'],
-                to_surah=parsed['to_surah'], to_ayah=parsed['to_ayah'],
+                to_surah=parsed['to_surah'], to_ayah=parsed['to_ayah'], fraction=parsed.get('fraction'),
                 partner=student, partner_name=student.name[:150],
                 partner_role='listener', notes=f'سرد مع {student.name}'[:255],
             )

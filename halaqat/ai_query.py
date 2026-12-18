@@ -301,7 +301,7 @@ class DjangoSource:
     def recitations(self, start, end, student_ids):
         from .models import Recitation
         return list(Recitation.objects.filter(date__gte=start, date__lte=end, student_id__in=student_ids)
-                    .order_by().values_list('student_id', 'date', 'from_surah', 'from_ayah', 'to_surah', 'to_ayah'))
+                    .exclude(partner_role='listener').order_by().values_list('student_id', 'date', 'from_surah', 'from_ayah', 'to_surah', 'to_ayah'))
 
     def sabr(self, start, end, student_ids):
         from .models import Sabr

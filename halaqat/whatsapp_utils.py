@@ -96,7 +96,7 @@ def send_whatsapp_text(chat_id, text):
         "Content-Type": "application/json",
     }
     payload = {
-        "session": "taha",
+        "session": getattr(settings, "WAHA_SESSION", "taha") or "taha",
         "chatId": chat_id,
         "text": text,
     }
@@ -124,7 +124,7 @@ def whatsapp_number_available(chat_id):
     url = f"{settings.WAHA_RENDER_URL}/api/contacts/checkExists"
     headers = {"X-Api-Key": settings.WAHA_API_KEY, "Content-Type": "application/json"}
     try:
-        response = requests.get(url, headers=headers, params={"session": "taha", "phone": chat_id},
+        response = requests.get(url, headers=headers, params={"session": getattr(settings, "WAHA_SESSION", "taha") or "taha", "phone": chat_id},
                                 timeout=REQUEST_TIMEOUT)
         if not response.ok:
             return None
