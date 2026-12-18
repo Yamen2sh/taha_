@@ -279,6 +279,10 @@ ASSISTANT_RATE_LIMIT_PER_HOUR = int(os.environ.get('ASSISTANT_RATE_LIMIT_HOUR', 
 # أو اجعل الجلسة تنتهي بإغلاق المتصفح: SESSION_EXPIRE_AT_BROWSER_CLOSE=true
 SESSION_COOKIE_AGE = int(os.environ.get('SESSION_AGE_HOURS', str(14 * 24))) * 3600
 SESSION_EXPIRE_AT_BROWSER_CLOSE = os.environ.get('SESSION_EXPIRE_AT_BROWSER_CLOSE', 'False').lower() == 'true'
+# الجلسة تُقرأ من ذاكرة العملية أولاً ثم من القاعدة عند الغياب (cached_db): تُلغي استعلام الجلسة البعيد
+# في كل طلب دون أن يخرج أحد من حسابه عند إعادة تشغيل الخادم، لأن الجلسة تبقى مكتوبة في القاعدة أيضاً.
+SESSION_ENGINE = 'django.contrib.sessions.backends.cached_db'
+SESSION_CACHE_ALIAS = 'memory'
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 # في الإنتاج (HTTPS على Render) لا تُرسَل الكوكيز إلا مشفّرة. للتجربة عبر http محلياً: SESSION_COOKIE_SECURE=false

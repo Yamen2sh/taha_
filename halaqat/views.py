@@ -236,7 +236,11 @@ def _attendance_history(model, scope, student_ids, before_date, weeks=HISTORY_WE
             date__in=dates, student_id__in=student_ids, **scope
         ).values_list('student_id', 'date', 'status'):
             by_student.setdefault(sid, {})[d] = st
+    return _build_history(dates, by_student, student_ids, first_week, weeks)
 
+
+def _build_history(dates, by_student, student_ids, first_week, weeks):
+    """يبني ناتج _attendance_history من تواريخ الحلقة وحالات الطلاب (بلا أي استعلام)."""
     week_starts = [first_week + datetime.timedelta(days=7 * i) for i in range(weeks)]
     out = {}
     for sid in student_ids:
@@ -250,6 +254,52 @@ def _attendance_history(model, scope, student_ids, before_date, weeks=HISTORY_WE
         rate = round(sum(1 for x in counted if x != 'absent') / len(counted) * 100) if counted else None
         out[sid] = {'weeks': wk, 'rate': rate}
     return out
+
+
+def _attendance_history_by_circle(ids_by_circle, before_date, weeks=HISTORY_WEEKS):
+    """
+    نفس _attendance_history(Attendance, {'student__circle': c}, ids, before_date) لعدة حلقات دفعة واحدة
+    (استعلامان إجمالاً بدل استعلامين لكل حلقة). ids_by_circle = {circle_id: [student ids]}.
+    """
+    first_week = _week_start(before_date) - datetime.timedelta(days=7 * (weeks - 1))
+    circle_dates = {}
+    for cid, d in (Attendance.objects
+                   .filter(date__gte=first_week, date__lt=before_date, student__circle_id__in=list(ids_by_circle))
+                   .order_by().values_list('student__circle_id', 'date').distinct()):
+        circle_dates.setdefault(cid, set()).add(d)
+    all_ids = [sid for ids in ids_by_circle.values() for sid in ids]
+    rows_by_student = {}
+    if circle_dates and all_ids:
+        for sid, d, st in (Attendance.objects
+                           .filter(date__gte=first_week, date__lt=before_date, student_id__in=all_ids)
+                           .order_by().values_list('student_id', 'date', 'status')):
+            rows_by_student.setdefault(sid, {})[d] = st
+    result = {}
+    for cid, ids in ids_by_circle.items():
+        dates = sorted(circle_dates.get(cid, ()))
+        allowed = set(dates)
+        by_student = {sid: {d: st for d, st in rows_by_student.get(sid, {}).items() if d in allowed}
+                      for sid in ids}
+        result[cid] = _build_history(dates, by_student, ids, first_week, weeks)
+    return result
+
+
+def _absence_counts(student_ids, before_date):
+    """
+    {student_id: (غيابات آخر 7 أيام، غيابات آخر 30 يوماً)} حتى `before_date` شاملاً، باستعلام تجميعي واحد.
+    مطابق تماماً لـ Student.absence_count(7/30, before_date) لكن لكل الطلاب دفعة واحدة.
+    """
+    from django.db.models import Q
+    ids = list(student_ids)
+    if not ids:
+        return {}
+    since30 = before_date - datetime.timedelta(days=29)
+    since7 = before_date - datetime.timedelta(days=6)
+    rows = (Attendance.objects
+            .filter(student_id__in=ids, status='absent', date__gte=since30, date__lte=before_date)
+            .order_by().values('student_id')
+            .annotate(week=Count('id', filter=Q(date__gte=since7)), month=Count('id')))
+    return {r['student_id']: (r['week'], r['month']) for r in rows}
 
 
 @login_required
@@ -1210,33 +1260,49 @@ def absentees_list(request):
     circle_id = _pk_or_none(request.GET.get('circle'))
     allowed_ids = [c['id'] for c in scoped_circles(request.user, cache_utils.circles())]
 
-    def build_groups(status):
-        records = Attendance.objects.filter(
-            date=selected_date, status=status, student__circle_id__in=allowed_ids,
-            student__withdrawn_at__isnull=True, student__parked_at__isnull=True,
-            student__waiting_since__isnull=True,
-        ).select_related('student', 'student__circle').order_by('student__circle__name', 'student__name')
-        if circle_id:
-            records = records.filter(student__circle_id=circle_id)
+    # استعلام واحد لحالات الغياب/الإذن/التأخر معاً (بدل ثلاثة)، ثم تُجمَّع في الذاكرة.
+    records_qs = Attendance.objects.filter(
+        date=selected_date, status__in=('absent', 'excused', 'late'), student__circle_id__in=allowed_ids,
+        student__withdrawn_at__isnull=True, student__parked_at__isnull=True,
+        student__waiting_since__isnull=True,
+    ).select_related('student', 'student__circle').order_by('student__circle__name', 'student__name')
+    if circle_id:
+        records_qs = records_qs.filter(student__circle_id=circle_id)
+    by_status = {'absent': [], 'excused': [], 'late': []}
+    circle_students = {}                    # circle.id -> (circle, {student ids}) لحساب السجل مرة واحدة لكل حلقة
+    for record in records_qs:
+        by_status[record.status].append(record)
+        entry = circle_students.setdefault(record.student.circle_id, (record.student.circle, set()))
+        entry[1].add(record.student_id)
 
+    # سجل آخر الأسابيع لكل الحلقات: استعلامان إجمالاً
+    histories = _attendance_history_by_circle(
+        {cid: sorted(ids) for cid, (circle, ids) in circle_students.items()}, selected_date)
+    # غيابات آخر 7 و30 يوماً لكل الطلاب باستعلام تجميعي واحد (بدل استعلامين لكل طالب)
+    absence_counts = _absence_counts(
+        {sid for _, ids in circle_students.values() for sid in ids}, selected_date)
+
+    def build_groups(status):
+        records = by_status[status]
         groups = {}
         for record in records:
             groups.setdefault(record.student.circle, []).append(record.student)
 
         grouped = []
         for circle, students in groups.items():
-            history = _attendance_history(Attendance, {'student__circle': circle}, [x.id for x in students], selected_date)
+            history = histories.get(circle.id, {})
             rows = []
             for student in students:
+                week, month = absence_counts.get(student.id, (0, 0))
                 rows.append({
                     'student': student,
                     'history': history.get(student.id),
                     'status': status,
-                    'week_absences': student.absence_count(7, selected_date),
-                    'month_absences': student.absence_count(30, selected_date),
+                    'week_absences': week,
+                    'month_absences': month,
                 })
             grouped.append({'circle': circle, 'rows': rows})
-        return grouped, records.count()
+        return grouped, len(records)
 
     grouped_absentees, total_absent = build_groups('absent')
     grouped_excused, total_excused = build_groups('excused')

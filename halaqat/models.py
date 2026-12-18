@@ -390,6 +390,7 @@ class Attendance(models.Model):
         # طالب واحد لا يمكن أن يملك أكثر من سجل حضور في نفس اليوم
         unique_together = [('student', 'date')]
         ordering = ['-date']
+        indexes = [models.Index(fields=['date', 'status'], name='att_date_status_idx')]
 
     def __str__(self):
         return f'{self.student.name} - {self.date} - {self.get_status_display()}'
@@ -418,6 +419,7 @@ class TeacherAttendance(models.Model):
         # الأستاذ لا يمكن أن يملك أكثر من سجل حضور لنفس الحلقة في نفس اليوم
         unique_together = [('teacher', 'circle', 'date')]
         ordering = ['-date']
+        indexes = [models.Index(fields=['date'], name='tatt_date_idx')]
 
     def __str__(self):
         return f'{self.teacher.name} - {self.circle.name if self.circle else "حلقة محذوفة"} - {self.date} - {self.get_status_display()}'
@@ -649,6 +651,7 @@ class Recitation(models.Model):
         verbose_name = 'تسميع'
         verbose_name_plural = 'التسميع'
         ordering = ['-date', '-id']
+        indexes = [models.Index(fields=['date'], name='rec_date_idx'), models.Index(fields=['student', 'date'], name='rec_student_date_idx')]
 
     def __str__(self):
         return f'{self.student.name} — {self.range_display} — {self.date}'
