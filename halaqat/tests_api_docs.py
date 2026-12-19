@@ -1,4 +1,5 @@
 import json
+import re
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -8,7 +9,7 @@ from django.test import Client, TestCase
 from django.urls import resolve, reverse
 from django.utils import timezone
 
-from . import cache_utils
+from . import app_api, cache_utils
 from .models import Circle, Student, Teacher, TeacherAccount
 
 
@@ -60,10 +61,10 @@ class APIDocumentationTests(TestCase):
         data = response.json()
         self.assertEqual(data['openapi'], '3.0.3')
         self.assertEqual(data['servers'][0]['url'], '/')
-        self.assertEqual(len(data['paths']), 14)
+        self.assertEqual(len(data['paths']), 14 + len(app_api.openapi_paths()))
         for path, methods in data['paths'].items():
             with self.subTest(path=path):
-                self.assertIsNotNone(resolve(path.replace('{circle_id}', '1')))
+                self.assertIsNotNone(resolve(re.sub(r'\{\w+\}', '1', path)))
                 for method, op in methods.items():
                     self.assertIn(method, ('get', 'post'))
                     self.assertIn('200', op['responses'])

@@ -57,7 +57,7 @@
     <div class="table-scroll">
       <table class="admin-table">
         <thead>
-          <tr><th>الأستاذ</th><th>اسم المستخدم</th><th>الحلقات التي يراها</th><th>الحالة</th><th colspan="3"></th></tr>
+          <tr><th>الأستاذ</th><th>اسم المستخدم</th><th>الحلقات التي يراها</th><th>الحالة</th><th>السبر</th><th colspan="3"></th></tr>
         </thead>
         <tbody>
           {% for r in rows %}
@@ -78,6 +78,14 @@
                 <input type="password" name="password" placeholder="كلمة مرور جديدة" required
                        autocomplete="new-password" style="max-width:170px">
                 <button type="submit" class="edit-link">🔑 تغيير</button>
+              </form>
+            </td>
+            <td>
+              <form method="post" style="margin:0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="toggle_sabr">
+                <input type="hidden" name="account_id" value="{{ r.account.id }}">
+                <button type="submit" class="edit-link" title="يضيف ويعدّل السبر لطلاب حلقاته">{% if r.account.can_add_sabr %}📝 يضيف السبر ✓{% else %}📝 اطلاع فقط{% endif %}</button>
               </form>
             </td>
             <td>

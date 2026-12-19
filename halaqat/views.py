@@ -1,4 +1,5 @@
 import csv
+import collections
 import datetime
 import io
 import json
@@ -28,6 +29,7 @@ from .models import (
     AISettings,
 )
 from .forms import CircleForm, StudentForm, CourseForm, WhatsAppAbsentForm, ViewerAccountForm
+from .permissions import has_cap
 from .roles import (TEACHER_GROUP, VIEWER_GROUP, is_viewer, superuser_required, can_use_student,
                     teacher_of, scoped_circles, can_use_circle, admin_account_required)
 from .telegram_utils import (send_telegram_message, send_telegram_document_bytes,
@@ -1256,9 +1258,14 @@ def _log_admin_action(request, text):
 @login_required
 def absentees_list(request):
     """عرض الطلاب الغائبين (وقسم للطلاب المسجَّلين إذن) في تاريخ محدد، مع إمكانية تعديل الحالة مباشرة."""
-    selected_date = _parse_date_param(request)
-    circle_id = _pk_or_none(request.GET.get('circle'))
-    allowed_ids = [c['id'] for c in scoped_circles(request.user, cache_utils.circles())]
+    context = _absentees_data(request.user, _parse_date_param(request), _pk_or_none(request.GET.get('circle')))
+    context['active_nav'] = 'absentees'
+    return render(request, 'halaqat/absentees.html', context)
+
+
+def _absentees_data(user, selected_date, circle_id):
+    """بيانات صفحة الغائبين (مشتركة بين الصفحة والواجهة البرمجية)، مقيَّدة بحلقات المستخدم."""
+    allowed_ids = [c['id'] for c in scoped_circles(user, cache_utils.circles())]
 
     # استعلام واحد لحالات الغياب/الإذن/التأخر معاً (بدل ثلاثة)، ثم تُجمَّع في الذاكرة.
     records_qs = Attendance.objects.filter(
@@ -1318,9 +1325,8 @@ def absentees_list(request):
         'total_late': total_late,
         'circles': Circle.objects.filter(pk__in=allowed_ids),
         'selected_circle_id': circle_id,
-        'active_nav': 'absentees',
     }
-    return render(request, 'halaqat/absentees.html', context)
+    return context
 
 
 def _own_circle_ids(user):
@@ -1508,20 +1514,23 @@ def student_profile(request, student_id):
     circle_records = Attendance.objects.filter(student=student).order_by('-date')
     course_records = CourseAttendance.objects.filter(student=student).select_related('course').order_by('-date')
 
+    # سجلاته كلها في استعلام واحد، ومنها تُحسب الإحصاءات والنسب (بدل عشرة استعلامات count منفصلة)
+    recs = list(circle_records.values_list('date', 'status'))
+    status_counts = collections.Counter(st for _, st in recs)
     stats = {
-        'present': circle_records.filter(status='present').count(),
-        'late': circle_records.filter(status='late').count(),
-        'excused': circle_records.filter(status='excused').count(),
-        'absent': circle_records.filter(status='absent').count(),
-        'total': circle_records.count(),
+        'present': status_counts['present'],
+        'late': status_counts['late'],
+        'excused': status_counts['excused'],
+        'absent': status_counts['absent'],
+        'total': len(recs),
     }
 
     paginator = Paginator(circle_records, 30)
+    paginator.__dict__['count'] = len(recs)          # العدد معروف: لا استعلام count إضافي
     page_obj = paginator.get_page(request.GET.get('page'))
 
     # الحضور الشهري: سجلاته هو. وأيام الدوام = أيام حضور طلاب حلقته الحالية،
     # زائد أيام سجّلها هو بنفسه (وإن كانت قبل انتقاله للحلقة) فلا يُظلم بتاريخه.
-    recs = list(circle_records.values_list('date', 'status'))
     session_days = set()
     if student.circle_id:
         session_days |= student.circle.session_days()
@@ -1530,22 +1539,32 @@ def student_profile(request, student_id):
         [(None, d, st) for d, st in recs], {(None, d) for d in session_days},
         since=timezone.localtime(student.joined_at).date() if student.joined_at else None)
 
+    sabr = _student_sabr_stats(student)
     context = {
         'monthly': monthly, 'monthly_total': monthly_total,
         'student': student,
         'stats': stats,
-        'rate_30': student.attendance_rate(30),
-        'rate_90': student.attendance_rate(90),
+        'rate_30': _rate_from_records(recs, 30),
+        'rate_90': _rate_from_records(recs, 90),
         'page_obj': page_obj,
         'course_records': course_records,
         'courses': student.courses.all(),
         'month': _student_month_grid(student),
-        'last_sabr': student.sabrs.first(),
-        'sabr': _student_sabr_stats(student),
+        'last_sabr': sabr['items'][0] if sabr['items'] else None,
+        'sabr': sabr,
         'recitation': _student_recitation_stats(student),
         'active_nav': None,
     }
     return render(request, 'halaqat/student_profile.html', context)
+
+
+def _rate_from_records(recs, days):
+    """نفس Student.attendance_rate(days) لكن من قائمة (تاريخ، حالة) محمّلة مسبقاً: بلا استعلام."""
+    since = timezone.localdate() - datetime.timedelta(days=days)
+    counted = [st for d, st in recs if d >= since and st != 'excused']
+    if not counted:
+        return None
+    return round(sum(1 for st in counted if st in ('present', 'late')) / len(counted) * 100)
 
 
 def _monthly_attendance(records, expected, since=None):
@@ -1594,7 +1613,7 @@ def _monthly_attendance(records, expected, since=None):
 
 def _student_sabr_stats(student):
     """إحصائيات السبر للطالب: العدد، آخر سبر، متوسط المدة بين سبرين، والسجل مع الملاحظات."""
-    items = list(student.sabrs.order_by('-date'))
+    items = list(student.sabrs.order_by('-date', '-id'))
     dates = sorted({x.date for x in items})
     gaps = [(b - a).days for a, b in zip(dates, dates[1:])]
     today = timezone.localdate()
@@ -1612,16 +1631,16 @@ def _student_recitation_stats(student):
     """ملخص تسميع الطالب: عدد المرات، مجموع الآيات، آخر تسميع، والسجل الأخير."""
     today = timezone.localdate()
     since = today - datetime.timedelta(days=30)
-    rows = list(student.recitations.values_list('from_surah', 'from_ayah', 'to_surah', 'to_ayah', 'date',
-                                                'from_page', 'to_page'))
-    items = list(student.recitations.all()[:30])
+    everything = list(student.recitations.all())        # استعلام واحد (الأحدث أولاً)
+    # «المُسرَد له» استمع فقط: يظهر في السجل لكن لا يدخل في عدد مراته ولا آياته ولا صفحاته
+    own = [r for r in everything if r.partner_role != 'listener']
     return {
-        'items': items,
-        'count': len(rows),
-        'count_30': sum(1 for r in rows if r[4] >= since),
-        'ayahs': sum(quran.safe_ayah_span(*r[:4]) for r in rows),
-        'pages': sum((r[6] - r[5] + 1) if (r[5] and r[6]) else 0 for r in rows),
-        'days_since_last': (today - items[0].date).days if items else None,
+        'items': everything[:30],
+        'count': len(own),
+        'count_30': sum(1 for r in own if r.date >= since),
+        'ayahs': sum(quran.safe_ayah_span(r.from_surah, r.from_ayah, r.to_surah, r.to_ayah) for r in own),
+        'pages': _tidy_pages(sum(r.page_amount or 0 for r in own)),
+        'days_since_last': (today - own[0].date).days if own else None,
     }
 
 
@@ -2486,7 +2505,7 @@ def developer_ai_models(request):
     cfg = AISettings.load()
     key = cfg.effective_key()
     if not key:
-        return JsonResponse({'ok': False, 'error': 'لم يُضبط مفتاح Gemini. أضف GEMINI_API_KEY في متغيّرات البيئة.'}, status=200)
+        return JsonResponse({'ok': False, 'error': 'لم يُضبط الذكاء الاصطناعي. أضف في متغيّرات البيئة AI_API_URL (رابط الـ API كاملاً بمفتاحه) أو GEMINI_API_KEY.'}, status=200)
     names, err = ai_query.available_models(cfg.effective_base_url(), key)
     if err and not names:
         return JsonResponse({'ok': False, 'error': f'تعذّر جلب النماذج: {err}'}, status=200)
@@ -2509,7 +2528,7 @@ def developer_ai_test(request):
     cfg = AISettings.load()
     if not cfg.effective_key():
         return JsonResponse({'ok': False, 'code': 'no_key',
-                             'error': 'لم يُضبط مفتاح Gemini. أضف المتغيّر البيئي GEMINI_API_KEY '
+                             'error': 'لم يُضبط مفتاح Gemini. أضف المتغيّر البيئي AI_API_URL (رابط الـ API بمفتاحه) أو GEMINI_API_KEY '
                                       '(من aistudio.google.com/apikey) في إعدادات الخادم ثم أعد التشغيل.'}, status=200)
     circles = cache_utils.circles()
     names = [c['name'] for c in circles]
@@ -3282,8 +3301,9 @@ def _parse_sabr_date(request):
 def sabr_page(request):
     return render(request, 'halaqat/sabr.html', {
         'active_nav': 'sabr', 'today': timezone.localdate(),
-        'read_only': teacher_of(request.user) is not None,   # الأستاذ يطّلع فقط؛ المشاهد يضيف ويعدّل
-        'can_delete': not is_viewer(request.user),
+        # الأستاذ يطّلع فقط ما لم تُمنح له صلاحية السبر؛ المشاهد يضيف ويعدّل
+        'read_only': not has_cap(request.user, 'sabr.add'),
+        'can_delete': has_cap(request.user, 'sabr.delete'),
     })
 
 
@@ -4486,7 +4506,7 @@ def stats_assistant_ask(request):
     if not api_key:
         return JsonResponse({'ok': False, 'code': 'no_key',
                              'error': 'ميزة السؤال بالذكاء الاصطناعي غير مفعّلة (لم يُضبط مفتاح Gemini). '
-                                      'أضف المتغيّر البيئي GEMINI_API_KEY في إعدادات الخادم، أو استخدم «بناء يدوي».'}, status=503)
+                                      'أضف المتغيّر البيئي AI_API_URL (رابط الـ API بمفتاحه) أو GEMINI_API_KEY في إعدادات الخادم، أو استخدم «بناء يدوي».'}, status=503)
     limit = getattr(settings, 'ASSISTANT_RATE_LIMIT_PER_HOUR', 30)
     if not cache_utils.rate_limit(f'assistant:{request.user.get_username()}', limit):
         return JsonResponse({'ok': False, 'code': 'rate',
@@ -4928,6 +4948,14 @@ def teacher_accounts_page(request):
                 _log_admin_action(request, f'🔑 تغيير كلمة مرور: {acc.user.get_username()}')
             else:
                 messages.error(request, 'كلمة المرور مطلوبة.')
+        elif action == 'toggle_sabr':
+            acc = TeacherAccount.objects.filter(pk=_pk_or_none(request.POST.get('account_id'))).first()
+            if acc:
+                acc.can_add_sabr = not acc.can_add_sabr
+                acc.save(update_fields=['can_add_sabr'])
+                messages.success(request, ('مُنح «' if acc.can_add_sabr else 'سُحبت من «') + acc.user.get_username()
+                                 + ('» صلاحية إضافة السبر.' if acc.can_add_sabr else '» صلاحية إضافة السبر.'))
+                _log_admin_action(request, f'📝 صلاحية السبر لـ {acc.user.get_username()}: ' + ('مفعّلة' if acc.can_add_sabr else 'ملغاة'))
         elif action == 'toggle_active':
             acc = TeacherAccount.objects.filter(pk=_pk_or_none(request.POST.get('account_id'))).first()
             if acc:

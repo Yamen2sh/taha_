@@ -1394,3 +1394,21 @@ label.shake{animation:shakeX .3s 2}
 .rc-pgbtns button{flex:1 1 auto;min-width:64px;border:1.5px solid var(--border,#e4dccd);background:var(--bg-alt);color:#6b5b43;border-radius:10px;padding:9px 10px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
 .rc-pgbtns button.on{background:var(--primary);border-color:var(--primary);color:#fff}
 .rc-pgbtns button small{display:block;font-size:10.5px;font-weight:600;opacity:.8}
+
+/* ── انتقال سلس بين الصفحات: الشريطان ثابتان والمحتوى فقط يتبدّل (المتصفحات التي لا تدعمه تتجاهله) ── */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .brand-bar { view-transition-name: app-brand; }
+  .top-nav { view-transition-name: app-top-nav; }
+  .bottom-nav { view-transition-name: app-bottom-nav; }
+  ::view-transition-old(root) { animation: .12s ease-out both vt-out; }
+  ::view-transition-new(root) { animation: .18s ease-out both vt-in; }
+  @keyframes vt-out { to { opacity: 0; } }
+  @keyframes vt-in { from { opacity: 0; transform: translateY(6px); } }
+}
+/* عناوين مجموعات «المزيد» */
+.side-drawer .drawer-sep { margin-top: 12px; font-size: 12px; font-weight: 800; color: var(--accent, #9c8a71); letter-spacing: .02em; }
+.side-drawer .drawer-list > .drawer-sep:first-child { margin-top: 2px; }
+/* مجموعات التبويبات الفرعية (لوحة التحكم والمطوّر) */
+.subtabs .subtab-group { flex: 0 0 auto; align-self: center; font-size: 11px; font-weight: 800; color: var(--accent, #9c8a71); padding: 0 4px 0 8px; white-space: nowrap; }
+.subtabs .subtab-group:not(:first-child) { border-right: 2px solid var(--accent-light, #e4dccd); margin-right: 4px; padding-right: 10px; }

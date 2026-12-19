@@ -1,6 +1,6 @@
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
-from . import api_docs, group_views, teacher_api, views
+from . import api_docs, app_api, group_views, teacher_api, views
 from .auth_views import LoginView
 
 urlpatterns = [
@@ -123,6 +123,8 @@ urlpatterns = [
 
     # ── واجهة REST للأستاذ (تطبيق مستقل: صفحة الحلقة + إحصاءاته) ──
     path('api/v1/teacher/', include('halaqat.api.urls')),
+    # الواجهة الموحَّدة لكل الأدوار (تطبيق Flutter الجديد): الأدوار والقدرات من halaqat/permissions.py
+    path('api/app/v1/', include(app_api.urlpatterns)),
 
     # ── واجهة تطبيق الأساتذة (Flutter) — عقد JSON خاص بالتطبيق ──
     path('api/teacher-app/login/', teacher_api.login, name='teacher_app_login'),

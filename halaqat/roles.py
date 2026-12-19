@@ -51,7 +51,15 @@ TEACHER_ALLOWED_URLS = {
     'teacher_profile',                                     # ملفه فقط (يُفحص في الصفحة)
 }
 # مسارات تحرس نفسها بصلاحياتها (واجهة REST وتطبيق الأساتذة)
-_TEACHER_API_PREFIXES = ('/api/v1/teacher/', '/api/teacher-app/')
+_TEACHER_API_PREFIXES = ('/api/v1/teacher/', '/api/teacher-app/', '/api/app/')
+
+# صفحات إضافية تُفتح لأستاذ مُنح «يستطيع إضافة السبر» (الإضافة والتعديل دون الحذف — كالمشاهد)
+TEACHER_SABR_URLS = {'sabr_add', 'sabr_update'}
+
+
+def _teacher_extra_urls(user):
+    from .permissions import teacher_can_add_sabr
+    return TEACHER_SABR_URLS if teacher_can_add_sabr(user) else ()
 
 
 def teacher_of(user):
@@ -177,7 +185,8 @@ class ViewerAccessMiddleware:
                 view_name = resolve(request.path_info).view_name     # يشمل النطاق: admin:login ≠ login
             except Resolver404:
                 view_name = None
-            if view_name is not None and view_name not in TEACHER_ALLOWED_URLS:
+            if (view_name is not None and view_name not in TEACHER_ALLOWED_URLS
+                    and view_name not in _teacher_extra_urls(user)):
                 text = 'هذه الصفحة غير متاحة لحساب الأستاذ'
                 if request.method != 'GET' or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                     return JsonResponse({'ok': False, 'error': text}, status=403)
@@ -200,23 +209,37 @@ class ViewerAccessMiddleware:
 
 
 # عناصر التنقّل: (اسم المسار، المفتاح active_nav، الأيقونة، النص)
+# الشريط الأساسي (يظهر في الجوال أسفل الشاشة): الأعمال اليومية فقط، بأسماء قصيرة لا تتشابه.
 _NAV_MAIN = [
     ('home', 'home', '🏠', 'الرئيسية'),
-    ('courses_list', 'courses', '🎓', 'الدورات'),
+    ('recitation_page', 'recitation', '🎙', 'التسميع'),
     ('absentees_list', 'absentees', '🚫', 'الغائبون'),
     ('sabr_page', 'sabr', '📝', 'السبر'),
-    ('recitation_page', 'recitation', '🎙', 'الدورات القرآنية'),
-]
-_NAV_MORE = [
-    ('withdrawn_students', 'withdrawn', '⏳', 'المفصولون والانتظار'),
-    ('phones_page', 'phones', '📇', 'أرقام الطلاب'),
-    ('teachers_list', 'teachers', '👨‍🏫', 'الأساتذة'),
     ('stats_page', 'stats', '📊', 'الإحصائيات'),
-    ('swagger_ui', 'api_docs', '🔌', 'توثيق API'),
-    ('admin_panel', 'admin', '⚙️', 'لوحة التحكم'),
-    ('developer_page', 'developer', '🛠', 'المطور'),
-    ('help_page', 'help', '❓', 'كيفية الاستخدام'),
 ]
+# قائمة «المزيد»: كل ما عدا ذلك مجمَّعاً بحسب الغرض (اسم المجموعة، [عناصرها]).
+_NAV_GROUPS = [
+    ('الطلاب والأساتذة', [
+        ('teachers_list', 'teachers', '👨‍🏫', 'الأساتذة'),
+        ('phones_page', 'phones', '📇', 'أرقام الطلاب'),
+        ('withdrawn_students', 'withdrawn', '⏳', 'المفصولون والانتظار'),
+    ]),
+    ('الأنشطة', [
+        ('courses_list', 'courses', '🎓', 'الدورات'),
+    ]),
+    ('الإدارة', [
+        ('admin_panel', 'admin', '⚙️', 'لوحة التحكم'),
+    ]),
+    ('المطوّر', [                                           # كل أدوات المطوّر معاً (للمدير العام فقط)
+        ('developer_page', 'developer', '🛠', 'أدوات المطوّر'),
+        ('swagger_ui', 'api_docs', '🔌', 'توثيق API'),
+    ]),
+    ('مساعدة', [
+        ('help_page', 'help', '❓', 'كيفية الاستخدام'),
+    ]),
+]
+_DEVELOPER_URLS = {'developer_page', 'swagger_ui'}
+_NAV_MORE = [item for _title, items in _NAV_GROUPS for item in items]     # للتوافق (تظليل زر «المزيد»)
 _NAV_VIEWER_MAIN = [
     ('stats_page', 'stats', '📊', 'الإحصائيات'),
     ('sabr_page', 'sabr', '📝', 'السبر'),
@@ -263,14 +286,22 @@ def roles_context(request):
     teacher = teacher_of(user)
     is_teacher_account = teacher is not None
     # صفحة المطور للمدير العام فقط: لا يظهر رابطها لغيره
-    more = _NAV_VIEWER_MORE if viewer else [i for i in _NAV_MORE
-        if (is_super or i[0] != 'developer_page')
-        and (not is_teacher_account or i[0] in TEACHER_ALLOWED_URLS)]
-    nav_more = _nav(more)
+    if viewer:
+        groups = [('مساعدة', list(_NAV_VIEWER_MORE))]
+    else:
+        groups = []
+        for title, items in _NAV_GROUPS:
+            kept = [i for i in items
+                    if (is_super or i[0] not in _DEVELOPER_URLS)
+                    and (not is_teacher_account or i[0] in TEACHER_ALLOWED_URLS)]
+            if kept:
+                groups.append((title, kept))
+    nav_groups = [{'title': title, 'items': _nav(items)} for title, items in groups]
     if is_teacher_account:
         from django.urls import reverse
-        nav_more.insert(0, {'url': reverse('teacher_profile', args=[teacher.id]),
-                            'key': 'teachers', 'icon': '👤', 'label': 'ملفي'})
+        mine = {'url': reverse('teacher_profile', args=[teacher.id]), 'key': 'teachers', 'icon': '👤', 'label': 'ملفي'}
+        nav_groups.insert(0, {'title': 'حسابي', 'items': [mine]})
+    nav_more = [it for g in nav_groups for it in g['items']]
     return {
         'own_teacher_id': teacher.id if teacher else None,
         'is_viewer': viewer,
@@ -278,4 +309,5 @@ def roles_context(request):
         'is_teacher_account': is_teacher_account,
         'nav_main': _nav(_NAV_VIEWER_MAIN if viewer else _NAV_MAIN),
         'nav_more': nav_more,
+        'nav_groups': nav_groups,
     }

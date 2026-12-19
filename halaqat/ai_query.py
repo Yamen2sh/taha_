@@ -17,6 +17,7 @@
   age_min/max    فلتر العمر
   monthly_columns  عمود نسبة لكل شهر (مع group_by=person)
   conditions     [{metric, op, value}] مثل الغياب ≥ 3
+  filters        [{field, op, value}] على أي حقل للطالب/الحلقة/الأستاذ — مصدرها ai_fields.py (تتوسّع تلقائياً)
   sort_by/sort_dir/limit/title
 """
 import datetime
@@ -25,6 +26,8 @@ import logging
 import math
 import re
 import time
+
+from . import ai_fields
 
 logger = logging.getLogger('halaqat.assistant')
 
@@ -49,7 +52,7 @@ METRICS = {
 }
 DEFAULT_METRICS = ['rate', 'present', 'late', 'absent', 'excused']
 SUM_KEYS = ('present', 'late', 'absent', 'excused', 'unrecorded', 'sessions', 'sabr', 'recitations', 'ayahs')
-GROUPS = {'person': 'لكل فرد', 'circle': 'لكل حلقة', 'month': 'لكل شهر'}
+GROUPS = {'person': 'لكل فرد', 'circle': 'لكل حلقة', 'teacher': 'لكل أستاذ حلقة', 'month': 'لكل شهر'}
 OPS = {'>': 'أكبر من', '>=': 'لا يقل عن', '<': 'أصغر من', '<=': 'لا يزيد عن', '==': 'يساوي'}
 MAX_LIMIT = 500
 DEFAULT_LIMIT = 50
@@ -154,7 +157,7 @@ def validate_spec(raw, circles, today):
 
     subject = _s('subject') if _s('subject') in BOTH else 'students'
     group_by = _s('group_by') if _s('group_by') in GROUPS else 'person'
-    if subject == 'teachers' and group_by == 'circle':
+    if subject == 'teachers' and group_by in ('circle', 'teacher'):
         group_by = 'person'
         warns.append('تجميع الأساتذة بالحلقة غير متاح؛ عُرض لكل أستاذ')
 
@@ -193,6 +196,9 @@ def validate_spec(raw, circles, today):
         if age_min is not None and age_max is not None and age_min > age_max:
             age_min, age_max = age_max, age_min
 
+    filters, w = ai_fields.validate_filters(raw.get('filters'), subject)
+    warns += w
+
     conditions = []
     for c in raw.get('conditions') if isinstance(raw.get('conditions'), (list, tuple)) else []:
         if len(conditions) >= MAX_CONDITIONS:
@@ -230,7 +236,7 @@ def validate_spec(raw, circles, today):
         'name_contains': str(raw.get('name_contains') or '').strip()[:60],
         'age_min': age_min, 'age_max': age_max,
         'monthly_columns': bool(raw.get('monthly_columns')) and group_by == 'person',
-        'conditions': conditions, 'sort_by': sort_by, 'sort_dir': sort_dir,
+        'conditions': conditions, 'filters': filters, 'sort_by': sort_by, 'sort_dir': sort_dir,
         'limit': limit, 'title': title,
     }, warns
 
@@ -250,6 +256,10 @@ def describe_spec(spec, circles, period=None):
         a = f'من {spec["age_min"]} ' if spec['age_min'] is not None else ''
         b = f'إلى {spec["age_max"]}' if spec['age_max'] is not None else ''
         parts.append(f'العمر {a}{b}'.strip())
+    for flt in spec.get('filters') or []:
+        text = ai_fields.describe_filter(subject, flt)
+        if text:
+            parts.append(text)
     for c in spec['conditions']:
         parts.append(f'{metric_label(c["metric"], subject)} {OPS[c["op"]]} {c["value"]}')
     sort_name = 'الاسم' if spec['sort_by'] == 'name' else ('الشهر' if spec['sort_by'] == 'month' else metric_label(spec['sort_by'], subject))
@@ -275,6 +285,15 @@ class DjangoSource:
     def student_circles(self):
         from . import cache_utils
         return {sid: cid for sid, _name, cid, _cname in cache_utils.students_index()['rows']}
+
+    def circle_teachers(self):
+        from . import cache_utils
+        return {c['id']: (c['teacher'] or {}).get('name', '') for c in cache_utils.circles()}
+
+    def filter_people(self, people, filters, subject):
+        """فلاتر الحقول (ai_fields): استعلام واحد لكل الأشخاص، لا استعلام لكل شخص."""
+        people, _ = ai_fields.apply_filters(people, filters, subject, self.today())
+        return people
 
     def stats(self, subject, start, end, age_min, age_max):
         """يعيد {people, month_cols, start, end} — نفس أرقام صفحة الإحصائيات لكامل المسجد."""
@@ -352,6 +371,11 @@ def run_spec(spec, source=None):
     if spec['name_contains']:
         words = norm_ar(spec['name_contains']).split()
         people = [p for p in people if all(w in norm_ar(p['name']) for w in words)]
+    if spec.get('filters') and hasattr(source, 'filter_people'):
+        before = len(people)
+        people = source.filter_people(people, spec['filters'], subject)
+        if before and not people:
+            notes.append('لا أحد يطابق الفلاتر المحددة.')
 
     # ── السبر/التسميع ──
     needed = set(spec['metrics']) | {c['metric'] for c in spec['conditions']} | {spec['sort_by']}
@@ -392,6 +416,18 @@ def run_spec(spec, source=None):
             cid = stu_circle.get(p['id'])
             rows.append({'name': p['name'], 'circle': cname.get(cid, p.get('sub') or '') if subject == 'students' else '',
                          'key': p['name'], 'vals': person_vals(p), 'monthly': p.get('months') or []})
+    elif group_by == 'teacher':
+        c_teacher = source.circle_teachers() if hasattr(source, 'circle_teachers') else {}
+        groups = {}
+        for p in people:
+            tname = c_teacher.get(stu_circle.get(p['id'])) or 'بلا أستاذ'
+            g = groups.setdefault(tname, {'vals': _empty_vals(), 'n': 0})
+            for k, v in person_vals(p).items():
+                if k != 'rate':
+                    g['vals'][k] += v
+            g['n'] += 1
+        for tname, g in groups.items():
+            rows.append({'name': tname, 'circle': '', 'key': tname, 'vals': finish(g['vals'], g['n']), 'monthly': []})
     elif group_by == 'circle':
         groups = {}
         for p in people:
@@ -450,7 +486,7 @@ def run_spec(spec, source=None):
 
     # ── الأعمدة ──
     cols = []
-    name_label = {'person': 'الطالب' if subject == 'students' else 'الأستاذ', 'circle': 'الحلقة', 'month': 'الشهر'}[group_by]
+    name_label = {'person': 'الطالب' if subject == 'students' else 'الأستاذ', 'circle': 'الحلقة', 'teacher': 'الأستاذ', 'month': 'الشهر'}[group_by]
     cols.append({'key': 'name', 'label': name_label, 'kind': 'text'})
     if group_by == 'person' and subject == 'students':
         cols.append({'key': 'circle', 'label': 'الحلقة', 'kind': 'text'})
@@ -510,7 +546,7 @@ def _summarize(rows, group_by, people, month_cols):
     vals['rate'] = _rate(vals['present'], vals['late'], vals['sessions'], vals['excused'])
     if group_by == 'person':
         vals['people'] = len(rows)
-    elif group_by == 'circle':
+    elif group_by in ('circle', 'teacher'):
         vals['people'] = sum(r['vals'].get('people', 0) for r in rows)
     else:
         vals['people'] = len({p['id'] for p in people})
@@ -554,7 +590,7 @@ DEFAULT_SYSTEM_PROMPT = """أنت مترجم أسئلة لنظام إحصائي�
 - sabr: مرات السبر، recitations: مرات التسميع، ayahs: مجموع الآيات المُسمَّعة (للطلاب فقط).
 - people: عدد الطلاب/الأساتذة (يُستخدم فقط مع group_by = circle أو month).
 
-التجميع (group_by): person = صف لكل طالب/أستاذ، circle = صف لكل حلقة، month = صف لكل شهر.
+التجميع (group_by): person = صف لكل طالب/أستاذ، circle = صف لكل حلقة، teacher = صف لكل أستاذ حلقة (للطلاب)، month = صف لكل شهر.
 
 قواعد:
 1) إن لم تُذكر فترة فاترك date_from و date_to فارغين (= كل الفترة). وإن ذُكرت نسبياً (هذا الشهر، الشهر الماضي، آخر شهرين، هذا العام…) فاحسب التواريخ من تاريخ اليوم بصيغة YYYY-MM-DD.
@@ -564,15 +600,33 @@ DEFAULT_SYSTEM_PROMPT = """أنت مترجم أسئلة لنظام إحصائي�
 5) الأساتذة أو الكادر ⇒ subject=teachers. الطلاب هو الافتراضي.
 6) إن سُئلت عن طالب محدد فاستخدم name_contains. وإن طُلب «أعلى N» فاضبط limit=N.
 7) إن كان السؤال خارج نطاق إحصائيات الحضور والسبر والتسميع، أو يطلب تعديل/حذف بيانات، فاستدعِ الأداة مع unsupported=true وسبب موجز بالعربية في reason.
+8) أي قيد على **من هم** الطلاب/الأساتذة (وليس على أرقام الحضور) يُكتب في filters كعناصر {{field, op, value}} باستخدام مفاتيح «فهرس الحقول» أدناه حرفياً، ويجوز الجمع بين عدة فلاتر (كلها يجب أن تتحقق). مثال: «الطلاب فوق 12 سنة بلا رقم هاتف» ⇒ [{{"field":"age","op":"gt","value":"12"}},{{"field":"has_phone","op":"is_false"}}]. استعمل circles لاختيار الحلقات بالاسم، وname_contains لجزء من اسم الطالب، وage_min/age_max لمدى العمر البسيط؛ وللبقية استعمل filters.
+9) القيمة value دائماً نص: رقم ("12")، أو تاريخ ("2026-03-01" واحسب التواريخ النسبية من تاريخ اليوم)، أو نص. اتركها فارغة مع empty وnot_empty وis_true وis_false. لا تخترع مفاتيح حقول غير الموجودة في الفهرس؛ وإن لم يوجد حقل يغطي القيد المطلوب فاذكر ذلك بـ unsupported=true.
+
+فهرس حقول الفلاتر (يتجدد تلقائياً مع أي معلومة جديدة تُضاف للطالب أو الحلقة أو الأستاذ):
+{fields}
 
 أمثلة:
 - «من الأكثر غياباً هذا الشهر؟» ⇒ subject=students, group_by=person, metrics=[absent, rate], date_from=أول الشهر الحالي, date_to=اليوم, sort_by=absent, sort_dir=desc, limit=20
 - «رتّب الحلقات بنسبة الحضور» ⇒ group_by=circle, metrics=[rate, present, absent], sort_by=rate, sort_dir=desc
 - «نسبة حضور الأساتذة شهرياً» ⇒ subject=teachers, group_by=month, metrics=[rate, present, absent]
+- «الطلاب الذين لم يسمّعوا منذ شهر وأعمارهم بين 10 و14» ⇒ filters=[{{"field":"last_recited_on","op":"lt","value":"<قبل شهر من اليوم>"}}], age_min=10, age_max=14, metrics=[recitations, absent]
+- «ترتيب أساتذة الحلقات بنسبة حضور طلابهم» ⇒ subject=students, group_by=teacher, metrics=[rate, absent], sort_by=rate
 - «كم آية سمّع الطلاب في حلقة أبي هذا الشهر؟» ⇒ group_by=person, metrics=[recitations, ayahs], circles=[«حلقة أبي»], sort_by=ayahs, sort_dir=desc"""
 
 # للتوافق مع الاستيرادات القديمة
 SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT
+
+# بصمة البرومت الافتراضي القديم الذي كان يُنسخ إلى قاعدة البيانات: إن بقي كما هو (لم يعدّله المطوّر)
+# نعدّه «غير مخصَّص» ونستعمل الافتراضي الحالي، فتصل التحسينات دون تدخّل.
+LEGACY_PROMPT_SHA1 = ('4ea27d665720aa141dae8666a63446ce9ce41c6a',)
+
+
+def is_stock_prompt(text):
+    import hashlib
+    norm = ' '.join((text or '').split())
+    return (not norm or norm == ' '.join(DEFAULT_SYSTEM_PROMPT.split())
+            or hashlib.sha1(norm.encode('utf-8')).hexdigest() in LEGACY_PROMPT_SHA1)
 
 
 def build_tool_schema():
@@ -595,6 +649,12 @@ def build_tool_schema():
                 'age_min': {'type': ['integer', 'null']},
                 'age_max': {'type': ['integer', 'null']},
                 'monthly_columns': {'type': 'boolean'},
+                'filters': {'type': 'array', 'description': 'فلاتر على حقول الطالب/الحلقة/الأستاذ (راجع فهرس الحقول)',
+                            'items': {'type': 'object',
+                                      'properties': {'field': {'type': 'string', 'enum': ai_fields.field_keys()},
+                                                     'op': {'type': 'string', 'enum': list(ai_fields.OPS)},
+                                                     'value': {'type': 'string', 'description': 'القيمة نصاً (رقم/تاريخ YYYY-MM-DD/نص)؛ اتركها فارغة مع empty وnot_empty وis_true وis_false'}},
+                                      'required': ['field', 'op']}},
                 'conditions': {'type': 'array', 'items': {
                     'type': 'object',
                     'properties': {'metric': {'type': 'string', 'enum': metric_enum},
@@ -733,17 +793,26 @@ def _gemini_schema(schema):
     return {'name': schema['name'], 'description': schema.get('description', ''), 'parameters': params}
 
 
+FIELDS_MARK = 'فهرس حقول الفلاتر'
+
+
 def _render_prompt(template, today, circle_names):
     """
-    يعبّئ {today} و{weekday} و{circles} في البرومت.
-    آمن ضد التعبئة المزدوجة (لو كان البرومت معبّأً مسبقاً) وضد أقواس JSON غير المتوازنة:
-    عند أي خطأ يُعاد النص كما هو بدل أن يفشل الطلب.
+    يعبّئ {today} و{weekday} و{circles} و{fields} في البرومت.
+    • {fields} = فهرس حقول الفلاتر المولَّد من ai_fields (يتجدد وحده مع أي حقل جديد).
+      وإن كان البرومت المخصَّص بلا {fields} يُلحَق الفهرس تلقائياً في آخره، فلا يفوّت المساعد حقلاً أبداً.
+    • آمن ضد التعبئة المزدوجة (لو كان البرومت معبّأً مسبقاً) وضد أقواس JSON غير المتوازنة:
+      عند أي خطأ يُعاد النص كما هو بدل أن يفشل الطلب.
     """
     try:
-        return template.format(today=today.isoformat(), weekday=_WEEKDAYS[today.weekday()],
-                               circles='، '.join(circle_names) or '(لا توجد حلقات)')
+        text = template.format(today=today.isoformat(), weekday=_WEEKDAYS[today.weekday()],
+                               circles='، '.join(circle_names) or '(لا توجد حلقات)',
+                               fields=ai_fields.catalog_text())
     except (KeyError, IndexError, ValueError, AttributeError):
-        return template
+        text = template
+    if FIELDS_MARK not in text:
+        text += f'\n\n{FIELDS_MARK} (استعملها في filters):\n{ai_fields.catalog_text()}'
+    return text
 
 
 def _gemini_major(model):
@@ -1106,6 +1175,7 @@ def ui_meta(circles):
         'circles': circles,
         'subjects': [{'key': 'students', 'label': 'الطلاب'}, {'key': 'teachers', 'label': 'الأساتذة'}],
         'max_limit': MAX_LIMIT, 'max_conditions': MAX_CONDITIONS,
+        'fields': ai_fields.ui_fields(), 'max_filters': ai_fields.MAX_FILTERS,
     }
 
 

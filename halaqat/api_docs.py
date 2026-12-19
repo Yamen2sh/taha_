@@ -150,6 +150,10 @@ PATHS = {
         session=True, description=SESSION_DESC)},
 }
 
+# الواجهة الموحَّدة لكل الأدوار: تُولَّد وثائقها من جدول مساراتها (القدرة والأدوار لكل نقطة)
+from . import app_api  # noqa: E402
+PATHS.update(app_api.openapi_paths())
+
 # نقطة الاتصال العامة لا تعيد أخطاء المصادقة.
 PATHS['/api/teacher-app/ping/']['get']['responses'] = {
     '200': response('الخادم يستجيب', ref('PingResult'))}
@@ -157,9 +161,12 @@ PATHS['/api/teacher-app/ping/']['get']['responses'] = {
 SCHEMA = {
     'openapi': '3.0.3',
     'info': {'title': 'واجهة مسجد طه للأساتذة', 'version': '1.0.0',
-        'description': ('واجهة تطبيق الهاتف تستخدم Bearer، وواجهة /api/v1/teacher/ تستخدم جلسة الموقع. '
+        'description': ('الواجهة الموحَّدة /api/app/v1/ تخدم كل الأدوار (إداري ومطوّر، إداري، أستاذ، أستاذ يضيف السبر) بتوكن Bearer؛ '
+                        'سجّل الدخول من /api/app/v1/auth/login/ ثم Authorize. '
+                        'واجهة تطبيق الهاتف القديمة تستخدم Bearer، وواجهة /api/v1/teacher/ تستخدم جلسة الموقع. '
                         'نتائج التجربة والحفظ تؤثر في قاعدة البيانات الفعلية. التوكن صالح 30 يومًا.')},
-    'tags': [{'name': 'تطبيق الأستاذ'}, {'name': SESSION}],
+    'tags': ([{'name': 'تطبيق الأستاذ'}, {'name': SESSION}]
+             + [{'name': n} for n in dict.fromkeys(r['tag'] for r in app_api.ROUTES)]),
     'paths': PATHS,
     'components': {'securitySchemes': {
         'bearerAuth': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'Token'},

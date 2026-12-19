@@ -8,8 +8,8 @@
   <p style="color:#9c8a71; font-size:13px; margin:4px 0 0;">أدوات النسخ الاحتياطي وإدارة قاعدة البيانات</p>
 </div>
 
-<div data-subtabs>
-<section class="subpane" data-tab="telegram" data-title="📤 نسخة احتياطية (تلغرام)">
+<div data-subtabs data-groups="النظام|البيانات والنسخ|الذكاء الاصطناعي">
+<section class="subpane" data-tab="telegram" data-group="البيانات والنسخ" data-title="📤 نسخة احتياطية (تلغرام)">
   <div class="panel" style="border-right:4px solid #2d9e5f;">
     <div style="font-weight:700; font-size:15px; margin-bottom:6px;">📤 نسخة احتياطية إلى تلغرام</div>
     <div style="font-size:12px; color:#9c8a71; margin-bottom:16px; line-height:1.6;">
@@ -19,7 +19,7 @@
   </div>
 </section>
 
-<section class="subpane" data-tab="export" data-title="⬇️ تصدير Excel">
+<section class="subpane" data-tab="export" data-group="البيانات والنسخ" data-title="⬇️ تصدير Excel">
   <div class="panel" style="border-right:4px solid #B17F4A;">
     <div style="font-weight:700; font-size:15px; margin-bottom:6px;">⬇️ تنزيل نسخة Excel كاملة</div>
     <div style="font-size:12px; color:#9c8a71; margin-bottom:16px; line-height:1.6;">
@@ -29,12 +29,12 @@
   </div>
 </section>
 
-<section class="subpane" data-tab="import" data-title="📥 استيراد Excel">
+<section class="subpane" data-tab="import" data-group="البيانات والنسخ" data-title="📥 استيراد Excel">
   {% include "halaqat/_import_block.html" %}
 </section>
 
 
-<section class="subpane" data-tab="ai" data-title="🤖 الذكاء الاصطناعي">
+<section class="subpane" data-tab="ai" data-group="الذكاء الاصطناعي" data-title="🤖 الذكاء الاصطناعي">
   <div class="panel" style="border-right:4px solid #7A5AA8;">
     <div style="font-weight:700; font-size:15px; margin-bottom:6px;">🤖 المساعد الإحصائي — Google Gemini</div>
     <div style="font-size:12px; color:#9c8a71; margin-bottom:16px; line-height:1.7;">
@@ -108,7 +108,7 @@
   </div>
 </section>
 
-<section class="subpane" data-tab="sqlite" data-title="🗄 SQLite (نسخ/نقل)">
+<section class="subpane" data-tab="sqlite" data-group="البيانات والنسخ" data-title="🗄 SQLite (نسخ/نقل)">
   <div class="panel" style="border-right:4px solid #4A7B9D;">
     <div style="font-weight:700; font-size:15px; margin-bottom:6px;">🗄 تصدير / استيراد قاعدة بيانات SQLite كاملة</div>
     <div style="font-size:12px; color:#9c8a71; margin-bottom:16px; line-height:1.8;">
@@ -141,7 +141,7 @@
   </div>
 </section>
 
-<section class="subpane" data-tab="defaults" data-title="🧹 ملء الخانات الفارغة">
+<section class="subpane" data-tab="defaults" data-group="البيانات والنسخ" data-title="🧹 ملء الخانات الفارغة">
   <div class="panel" style="border-right:4px solid #A8763E;">
     <div style="font-weight:700; font-size:15px; margin-bottom:6px;">🧹 ملء الخانات الفارغة بقيم افتراضية</div>
     <div style="font-size:12px; color:#9c8a71; margin-bottom:16px; line-height:1.8;">
@@ -157,7 +157,7 @@
 </section>
 
 
-<section class="subpane" data-tab="schema" data-title="🗂 الترحيلات والمخطط">
+<section class="subpane" data-tab="schema" data-group="النظام" data-title="🗂 الترحيلات والمخطط">
   <div class="panel" style="border-right:4px solid {% if schema.up_to_date %}#2d9e5f{% else %}#c0392b{% endif %};">
     <div style="font-weight:700; font-size:15px; margin-bottom:6px;">🗂 ترحيلات قاعدة البيانات (Migrations)</div>
     <div style="font-size:12px; color:#9c8a71; margin-bottom:14px; line-height:1.8;">
@@ -205,7 +205,21 @@
   </div>
 </section>
 
-<section class="subpane" data-tab="cache" data-title="⚡ الكاش">
+<section class="subpane" data-tab="api" data-group="النظام" data-title="🔌 API والربط">
+  <div class="card">
+    <h3>🔌 واجهة API</h3>
+    <p>توثيق تفاعلي لكل نقاط الواجهة (جلسات الويب + تطبيق الأساتذة)، مع إمكانية التجربة مباشرة.</p>
+    <p><a class="btn-secondary" href="{% url 'swagger_ui' %}">فتح توثيق API ←</a></p>
+    <h3>⚙️ متغيّرات الربط في Render</h3>
+    <ul>
+      <li><b>AI_API_URL</b> — رابط واجهة الذكاء الاصطناعي كاملاً بمفتاحه (يكفي وحده لتشغيل المساعد الإحصائي).</li>
+      <li><b>WAHA_RENDER_URL</b> و<b>WAHA_API_KEY</b> و<b>WAHA_SESSION</b> — الواتساب (الجلسة في النسخة المجانية: <code>default</code>).</li>
+      <li><b>TELEGRAM_BOT_TOKEN</b> و<b>TELEGRAM_CHAT_ID</b> — النسخ الاحتياطي والإشعارات.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="subpane" data-tab="cache" data-group="النظام" data-title="⚡ الكاش">
   <div class="panel" style="border-right:4px solid #6B8CAE;">
     <div style="font-weight:700; font-size:15px; margin-bottom:6px;">⚡ كاش الذاكرة</div>
     <div style="font-size:12px; color:#9c8a71; margin-bottom:14px; line-height:1.8;">

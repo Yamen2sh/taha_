@@ -8,8 +8,8 @@
   <div class="desc">اختر القسم من التبويبات</div>
 </div>
 
-<div data-subtabs>
-<section class="subpane" data-tab="add-circle" data-title="➕ إضافة حلقة">
+<div data-subtabs data-groups="إضافة|الإدارة اليومية|الفرز والربط|الحسابات|التواصل">
+<section class="subpane" data-tab="add-circle" data-group="إضافة" data-title="➕ إضافة حلقة">
 <div class="panel">
     <h3>➕ إضافة حلقة جديدة</h3>
     <div class="panel-body">
@@ -43,7 +43,7 @@
     </div>
   </div>
 </section>
-<section class="subpane" data-tab="add-student" data-title="➕ إضافة طالب">
+<section class="subpane" data-tab="add-student" data-group="إضافة" data-title="➕ إضافة طالب">
 <div class="panel">
     <h3>➕ إضافة طالب</h3>
     <div class="panel-body">
@@ -102,7 +102,7 @@
     </div>
   </div>
 </section>
-<section class="subpane" data-tab="add-course" data-title="🎓 إضافة دورة">
+<section class="subpane" data-tab="add-course" data-group="إضافة" data-title="🎓 إضافة دورة">
 <div class="panel">
   <h3>🎓 إنشاء دورة / درس إضافي جديد</h3>
   <div class="panel-body">
@@ -137,7 +137,7 @@
   </div>{# /panel-body #}
 </div>
 </section>
-<section class="subpane" data-tab="circles" data-title="📋 الحلقات">
+<section class="subpane" data-tab="circles" data-group="الإدارة اليومية" data-title="📋 الحلقات">
 <div class="panel">
   <h3>📋 الحلقات الحالية</h3>
   <div class="panel-body">
@@ -172,7 +172,7 @@
   </div>
 </div>
 </section>
-<section class="subpane" data-tab="students" data-title="👥 الطلاب">
+<section class="subpane" data-tab="students" data-group="الإدارة اليومية" data-title="👥 الطلاب">
 <div class="panel">
   <h3>👥 الطلاب الحاليون</h3>
   <div class="panel-body">
@@ -210,7 +210,7 @@
   </div>
 </div>
 </section>
-<section class="subpane" data-tab="withdrawn" data-title="⏳ المفصولون والانتظار">
+<section class="subpane" data-tab="withdrawn" data-group="الإدارة اليومية" data-title="⏳ المفصولون والانتظار">
 <div class="panel">
     <h3>⏳ المفصولون وقائمة الانتظار</h3>
     <div class="panel-body">
@@ -227,7 +227,7 @@
 </div>
 </section>
 
-<section class="subpane" data-tab="phones" data-title="📇 أرقام الطلاب">
+<section class="subpane" data-tab="phones" data-group="الإدارة اليومية" data-title="📇 أرقام الطلاب">
 <div class="panel">
     <h3>📇 أرقام الطلاب (تصدير واستيراد)</h3>
     <div class="panel-body">
@@ -241,7 +241,7 @@
 </div>
 </section>
 
-<section class="subpane" data-tab="accounts" data-title="👤 حسابات الأساتذة">
+<section class="subpane" data-tab="accounts" data-group="الحسابات" data-title="👤 حسابات الأساتذة">
 <div class="panel">
     <h3>👤 ربط حسابات الأساتذة</h3>
     <div class="panel-body">
@@ -255,7 +255,7 @@
 </div>
 </section>
 
-<section class="subpane" data-tab="sort" data-title="🔀 فرز الطلاب">
+<section class="subpane" data-tab="sort" data-group="الفرز والربط" data-title="🔀 فرز الطلاب">
 <div class="panel">
     <h3>🔀 فرز الطلاب بين الحلقات</h3>
     <div class="panel-body">
@@ -274,7 +274,7 @@
 </div>
 </section>
 
-<section class="subpane" data-tab="links" data-title="🔗 ربط الأساتذة">
+<section class="subpane" data-tab="links" data-group="الفرز والربط" data-title="🔗 ربط الأساتذة">
 <div class="panel">
     <h3>🔗 ربط كل أستاذ بحلقته</h3>
     <div class="panel-body">
@@ -287,7 +287,7 @@
 </div>
 </section>
 
-<section class="subpane" data-tab="courses" data-title="🎓 الدورات">
+<section class="subpane" data-tab="courses" data-group="الإدارة اليومية" data-title="🎓 الدورات">
 <div class="panel">
   <h3>🎓 الدورات والدروس الإضافية الحالية</h3>
   <div class="panel-body">
@@ -328,7 +328,7 @@
   </div>
 </div>
 </section>
-<section class="subpane" data-tab="whatsapp" data-title="📩 واتساب">
+<section class="subpane" data-tab="whatsapp" data-group="التواصل" data-title="📩 واتساب">
 <div class="panel">
     <h3>📩 إرسال رسالة واتساب للطلاب الغائبين</h3>
     <div class="panel-body">
@@ -353,7 +353,7 @@
     </div>
   </div>
 </section>
-<section class="subpane" data-tab="viewers" data-title="👁 حسابات المشاهدة">
+<section class="subpane" data-tab="viewers" data-group="الحسابات" data-title="👁 حسابات المشاهدة">
 <div class="panel">
   <h3>👁 حسابات المشاهدة (إحصائيات + سبر فقط)</h3>
   <div class="panel-body">

@@ -31,7 +31,7 @@
 
   <nav class="top-nav" aria-label="التنقل الرئيسي">
     {% for it in nav_main %}<a href="{{ it.url }}" class="{% if active_nav == it.key %}active{% endif %}">{{ it.icon }} {{ it.label }}</a>{% endfor %}
-    <button type="button" class="top-more {% for it in nav_more %}{% if active_nav == it.key %}active{% endif %}{% endfor %}" onclick="toggleDrawer(true)">☰ خيارات</button>
+    <button type="button" class="top-more {% for it in nav_more %}{% if active_nav == it.key %}active{% endif %}{% endfor %}" onclick="toggleDrawer(true)" aria-haspopup="dialog" aria-controls="side-drawer">☰ المزيد</button>
   </nav>
 
   <div class="brand-actions">
@@ -70,22 +70,21 @@
   {% for it in nav_main %}
   <a href="{{ it.url }}" class="{% if active_nav == it.key %}active{% endif %}"><span class="ic">{{ it.icon }}</span> {{ it.label }}</a>
   {% endfor %}
-  <a href="#" onclick="toggleDrawer(true);return false" class="{% for it in nav_more %}{% if active_nav == it.key %}active{% endif %}{% endfor %}"><span class="ic">☰</span> خيارات</a>
+  <a href="#" onclick="toggleDrawer(true);return false" class="{% for it in nav_more %}{% if active_nav == it.key %}active{% endif %}{% endfor %}"><span class="ic">☰</span> المزيد</a>
 </nav>
 
 <div class="drawer-backdrop" id="drawer-backdrop" onclick="toggleDrawer(false)" hidden></div>
 <aside class="side-drawer" id="side-drawer" aria-hidden="true">
   <div class="drawer-head">
-    <b>الخيارات</b>
+    <b>المزيد</b>
     <button type="button" class="icon-btn" onclick="toggleDrawer(false)" title="إغلاق">✕</button>
   </div>
   <div class="drawer-list">
-    {% for it in nav_more %}
-    <a href="{{ it.url }}" class="{% if active_nav == it.key %}active{% endif %}"><span class="ic">{{ it.icon }}</span>{{ it.label }}</a>
+    {% for g in nav_groups %}
+    <div class="drawer-sep">{{ g.title }}</div>
+    {% for it in g.items %}
+    <a href="{{ it.url }}" class="{% if active_nav == it.key %}active{% endif %}"{% if active_nav == it.key %} aria-current="page"{% endif %}><span class="ic">{{ it.icon }}</span>{{ it.label }}</a>
     {% endfor %}
-    <div class="drawer-sep">كل الصفحات</div>
-    {% for it in nav_main %}
-    <a href="{{ it.url }}" class="{% if active_nav == it.key %}active{% endif %}"><span class="ic">{{ it.icon }}</span>{{ it.label }}</a>
     {% endfor %}
   </div>
 </aside>
@@ -94,7 +93,10 @@ function toggleDrawer(open){
   const d=document.getElementById('side-drawer'), b=document.getElementById('drawer-backdrop');
   d.classList.toggle('open', open); b.hidden=!open; d.setAttribute('aria-hidden', !open);
   document.body.style.overflow = open ? 'hidden' : '';
+  if (open) { const a = d.querySelector('a.active'); if (a) a.scrollIntoView({block: 'center'}); }   // يظهر الموضع الحالي دون تمرير
 }
+// الضغط على أي رابط في القائمة يغلقها فوراً (يبدو الانتقال أسرع ولا تبقى القائمة مفتوحة عند الرجوع)
+document.addEventListener('click', e => { const a = e.target.closest('#side-drawer a[href]'); if (a) toggleDrawer(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleDrawer(false); });
 </script>
 {% endif %}

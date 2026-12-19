@@ -238,6 +238,7 @@ LOGOUT_REDIRECT_URL  = 'login'
 # ── المساعد الإحصائي: Google Gemini (مفتاح واحد فقط) ──────────────────────
 # المطلوب: مفتاح Gemini فقط من https://aistudio.google.com/apikey
 #   GEMINI_API_KEY  (أو AI_API_KEY / GOOGLE_API_KEY — كلها مقبولة) وبدونها يعمل «تعديل التفسير» اليدوي.
+# أو الأبسط: AI_API_URL فقط (رابط الـ API كاملاً بمفتاحه) — انظر أسفله.
 # النموذج يستقبل السؤال وأسماء الحلقات فقط (لا بيانات طلاب).
 # عنوان الـ API واسم النموذج لهما قيم افتراضية جاهزة — لا تحتاج ضبطهما إلا إن أردت مزوّداً آخر.
 #   AI_BASE_URL (اختياري)  الافتراضي: https://generativelanguage.googleapis.com/v1beta
@@ -245,8 +246,15 @@ LOGOUT_REDIRECT_URL  = 'login'
 _AI_BASE_DEFAULT = 'https://generativelanguage.googleapis.com/v1beta'
 _AI_MODEL_DEFAULT = 'gemini-flash-latest'
 
-AI_BASE_URL = os.environ.get('AI_BASE_URL') or _AI_BASE_DEFAULT
-AI_MODEL = os.environ.get('AI_MODEL') or _AI_MODEL_DEFAULT
+# الأبسط: متغيّر واحد AI_API_URL بالرابط الذي تنسخه من مزوّدك (يشمل ?key=… واسم النموذج إن وُجدا) — ويكفي وحده.
+#   مثال: AI_API_URL=https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=AIza…
+# المتغيّرات المنفصلة (AI_BASE_URL / AI_MODEL / GEMINI_API_KEY) تبقى تعمل وتتقدّم على ما في الرابط.
+from halaqat.ai_config import parse_ai_url   # noqa: E402
+_AI_URL = os.environ.get('AI_API_URL', '')
+_AI_URL_BASE, _AI_URL_MODEL, _AI_URL_KEY = parse_ai_url(_AI_URL)
+
+AI_BASE_URL = os.environ.get('AI_BASE_URL') or _AI_URL_BASE or _AI_BASE_DEFAULT
+AI_MODEL = os.environ.get('AI_MODEL') or _AI_URL_MODEL or _AI_MODEL_DEFAULT
 
 
 def _pick_ai_key(base_url):
@@ -257,6 +265,8 @@ def _pick_ai_key(base_url):
     for name in ('GEMINI_API_KEY', 'GOOGLE_API_KEY', 'AI_API_KEY'):      # صريحة: تُستخدم كما هي
         if os.environ.get(name):
             return os.environ[name], name
+    if _AI_URL_KEY:                                                      # المفتاح داخل AI_API_URL نفسه (?key=…)
+        return _AI_URL_KEY, 'AI_API_URL'
     host = (base_url or '').lower()
     if 'anthropic.com' in host:
         names = ('ANTHROPIC_API_KEY',)

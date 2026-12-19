@@ -19,6 +19,7 @@
 
   let currentSpec = null;      // آخر مواصفة منظَّفة عادت من الخادم (هي ما يُصدَّر)
   let conds = [];              // صفوف الشروط في النموذج
+  let filters = [];            // فلاتر الحقول: [{field, op, value}] — حقولها وعملياتها من META.fields (مصدرها ai_fields.py)
   let metricOrder = [];        // ترتيب الأعمدة كما جاء في المواصفة (لتبقى كما هي عند التعديل)
   let tbl = {result: null, rows: [], col: -1, dir: 1};
 
@@ -69,17 +70,79 @@
     $('f-addcond').hidden = conds.length >= META.max_conditions;
   }
 
+  /* ───────── فلاتر الحقول (تُبنى كلها من META.fields فتتوسّع تلقائياً مع أي حقل جديد) ───────── */
+  const fieldsOf = subject => META.fields[subject] || [];
+  const fieldDef = (subject, key) => fieldsOf(subject).find(f => f.key === key);
+  const NO_VALUE_OPS = ['empty', 'not_empty', 'is_true', 'is_false'];
+
+  function valueControl(f, flt) {
+    if (NO_VALUE_OPS.includes(flt.op)) return '';
+    const v = esc(flt.value == null ? '' : flt.value);
+    if (f.type === 'choice') {
+      return `<select data-k="value">${f.choices.map(c => `<option value="${esc(c.value)}"${c.value === flt.value ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`;
+    }
+    const type = f.type === 'number' ? 'number" step="any" inputmode="decimal' : (f.type === 'date' ? 'date' : 'text');
+    return `<input type="${type}" data-k="value" value="${v}" maxlength="80" aria-label="القيمة">`;
+  }
+
+  function renderFilters() {
+    const subject = $('f-subject').value, list = fieldsOf(subject);
+    filters = filters.filter(f => fieldDef(subject, f.field));
+    $('f-filters').innerHTML = filters.map((flt, i) => {
+      const f = fieldDef(subject, flt.field);
+      if (!f.ops.some(o => o.key === flt.op)) flt.op = f.ops[0].key;
+      return `<div class="ai-cond" data-i="${i}">
+        <select data-k="field">${list.map(x => `<option value="${x.key}"${x.key === flt.field ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+        <select data-k="op">${f.ops.map(o => `<option value="${o.key}"${o.key === flt.op ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+        ${valueControl(f, flt)}
+        <button type="button" class="qs-btn" data-del aria-label="حذف الفلتر">✕</button>
+      </div>`;
+    }).join('');
+    $('f-addfilter').hidden = filters.length >= META.max_filters;
+  }
+
+  $('f-addfilter').addEventListener('click', () => {
+    const first = fieldsOf($('f-subject').value)[0];
+    if (!first) return;
+    filters.push({field: first.key, op: first.ops[0].key, value: first.type === 'choice' && first.choices[0] ? first.choices[0].value : ''});
+    renderFilters();
+  });
+  $('f-filters').addEventListener('change', e => {
+    const row = e.target.closest('.ai-cond');
+    if (!row || !e.target.dataset.k) return;
+    const flt = filters[+row.dataset.i];
+    flt[e.target.dataset.k] = e.target.value;
+    if (e.target.dataset.k === 'field') { flt.op = fieldDef($('f-subject').value, flt.field).ops[0].key; flt.value = ''; }
+    if (e.target.dataset.k !== 'value') renderFilters();       // تغيّر نوع الحقل أو العملية ⇒ تتبدّل خانة القيمة
+  });
+  $('f-filters').addEventListener('input', e => {
+    const row = e.target.closest('.ai-cond');
+    if (row && e.target.dataset.k === 'value') filters[+row.dataset.i].value = e.target.value;
+  });
+  $('f-filters').addEventListener('click', e => {
+    if (!e.target.closest('[data-del]')) return;
+    filters.splice(+e.target.closest('.ai-cond').dataset.i, 1);
+    renderFilters();
+  });
+
   function toggleVisibility() {
     const students = $('f-subject').value === 'students', person = $('f-group').value === 'person';
     $('f-circles-wrap').hidden = !students;
     $('f-person-wrap').querySelectorAll('label:nth-child(n+2)').forEach(l => { l.hidden = !students; });   // العمر للطلاب فقط
     $('f-monthly-wrap').hidden = !person;
+    const tOpt = $('f-group').querySelector('option[value="teacher"]');
+    if (tOpt) {
+      tOpt.hidden = tOpt.disabled = !students;
+      if (!students && $('f-group').value === 'teacher') $('f-group').value = 'person';
+    }
+    renderFilters();
   }
 
   function fillForm(s) {
     $('f-subject').value = s.subject;
     $('f-group').value = s.group_by;
     conds = (s.conditions || []).map(c => ({metric: c.metric, op: c.op, value: c.value}));
+    filters = (s.filters || []).map(f => ({field: f.field, op: f.op, value: f.value == null ? '' : f.value}));
     metricOrder = (s.metrics || []).slice();
     $('f-sort').innerHTML = '';
     renderMetrics(s.metrics);
@@ -109,13 +172,15 @@
       name_contains: $('f-name').value.trim(),
       age_min: subject === 'students' ? num('f-agemin') : null, age_max: subject === 'students' ? num('f-agemax') : null,
       monthly_columns: $('f-monthly').checked && group === 'person',
+      filters: filters.filter(f => NO_VALUE_OPS.includes(f.op) || (f.value !== '' && f.value != null))
+        .map(f => ({field: f.field, op: f.op, value: NO_VALUE_OPS.includes(f.op) ? null : String(f.value)})),
       conditions: conds.filter(c => c.value !== '' && c.value != null && !isNaN(Number(c.value))).map(c => ({metric: c.metric, op: c.op, value: Number(c.value)})),
       sort_by: $('f-sort').value, sort_dir: $('f-dir').value, limit: num('f-limit') || 50,
     };
   }
 
   const defaultSpec = () => ({subject: 'students', group_by: 'person', metrics: DEFAULT_METRICS.slice(), date_from: null, date_to: null,
-    circles: [], name_contains: '', age_min: null, age_max: null, monthly_columns: false, conditions: [],
+    circles: [], name_contains: '', age_min: null, age_max: null, monthly_columns: false, conditions: [], filters: [],
     sort_by: 'rate', sort_dir: 'desc', limit: 50});
 
   ['f-subject', 'f-group'].forEach(id => $(id).addEventListener('change', () => {

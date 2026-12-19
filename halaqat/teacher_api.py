@@ -85,6 +85,7 @@ def app_endpoint(view):
         return _cors(response)
     wrapper.__name__ = getattr(view, '__name__', 'endpoint')
     wrapper.__doc__ = getattr(view, '__doc__', None)
+    wrapper.__wrapped__ = view            # تستعمله واجهة التطبيق الموحَّدة للوصول إلى المنطق بلا مصادقة الأستاذ
     return wrapper
 
 
@@ -262,6 +263,7 @@ def _auth_required(view):
         return view(request, auth, *args, **kwargs)
     wrapper.__name__ = getattr(view, '__name__', 'wrapped')
     wrapper.__doc__ = getattr(view, '__doc__', None)
+    wrapper.__wrapped__ = view
     return wrapper
 
 

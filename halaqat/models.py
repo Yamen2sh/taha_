@@ -764,6 +764,8 @@ class TeacherAccount(models.Model):
         Teacher, verbose_name='الأستاذ',
         on_delete=models.CASCADE, related_name='accounts',
     )
+    # صلاحية إضافية يمنحها المدير العام: يضيف السبر ويعدّله لطلاب حلقاته (الاطلاع وحده هو الأصل)
+    can_add_sabr = models.BooleanField('يستطيع إضافة السبر', default=False)
     created_at = models.DateTimeField('تاريخ الربط', auto_now_add=True)
 
     class Meta:
@@ -874,18 +876,18 @@ class AISettings(models.Model):
             'key_hint': (key[:4] + '…' + key[-4:]) if len(key) > 12 else ('••••' if key else ''),
             'key_env': getattr(settings, 'AI_API_KEY_ENV', '') if key else '',   # المتغيّر الذي اعتُمد فعلاً
             'base_url': getattr(settings, 'AI_BASE_URL', '') or 'https://generativelanguage.googleapis.com/v1beta',
-            'base_url_env': 'AI_BASE_URL' if os.environ.get('AI_BASE_URL') else '(افتراضي: Gemini)',
+            'base_url_env': ('AI_BASE_URL' if os.environ.get('AI_BASE_URL')
+                             else 'AI_API_URL' if os.environ.get('AI_API_URL') else '(افتراضي: Gemini)'),
             'model': getattr(settings, 'AI_MODEL', '') or 'gemini-flash-latest',
-            'model_env': 'AI_MODEL' if os.environ.get('AI_MODEL') else '(افتراضي: Gemini)',
+            'model_env': ('AI_MODEL' if os.environ.get('AI_MODEL')
+                          else 'AI_API_URL' if (os.environ.get('AI_API_URL') and '/models/' in os.environ.get('AI_API_URL', ''))
+                          else '(افتراضي: Gemini)'),
         }
 
     def prompt_for(self, today, circle_names, weekday):
         """البرومت النهائي بعد تعبئة التاريخ وأسماء الحلقات."""
-        from .ai_query import SYSTEM_PROMPT
-        template = self.prompt or SYSTEM_PROMPT
-        try:
-            return template.format(today=today.isoformat(), weekday=weekday,
-                                   circles='، '.join(circle_names) or '(لا توجد حلقات)')
-        except (KeyError, IndexError, ValueError):
-            # البرومت عُدِّل وفيه أقواس غير متوازنة → نستخدمه كما هو
-            return template
+        from .ai_query import SYSTEM_PROMPT, _render_prompt, is_stock_prompt
+        # البرومت غير المعدَّل (الافتراضي أو نسخته القديمة المخزّنة) ⇒ نستعمل الافتراضي الحالي دائماً؛
+        # وأي برومت خصّصه المطوّر يُحترم، ويُلحَق به فهرس الحقول تلقائياً إن لم يذكر {fields}.
+        template = SYSTEM_PROMPT if is_stock_prompt(self.prompt) else self.prompt
+        return _render_prompt(template, today, circle_names)

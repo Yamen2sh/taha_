@@ -117,3 +117,42 @@ class FractionAndNoRepeatTests(TestCase):
         self.assertEqual((item['fraction'], item['pages']), (2, 0.5))
         self.assertIn('نصف صفحة', item['range'])
         self.assertEqual(info['new_partial']['remaining'], 2)
+
+
+class ProfileSummaryTests(TestCase):
+    """ملف الطالب: الإحصاءات والنسب تُحسب من سجلاته المحمّلة وتطابق Student.attendance_rate."""
+
+    def setUp(self):
+        cache_utils.invalidate_all()
+        self.client.force_login(User.objects.create_superuser('adm', 'a@a.a', 'pw'))
+        c = Circle.objects.create(name='ح', teacher=Teacher.objects.create(name='أ'))
+        self.a = Student.objects.create(name='أحمد', circle=c)
+        self.k = Student.objects.create(name='خالد', circle=c)
+        from .models import Attendance
+        today = timezone.localdate()
+        pattern = ['present', 'late', 'absent', 'excused', 'present', 'absent'] * 20     # 120 يوماً
+        for i, st in enumerate(pattern):
+            Attendance.objects.create(student=self.a, date=today - datetime.timedelta(days=i), status=st)
+
+    def test_counts_and_rates_match_the_model_methods(self):
+        r = self.client.get(f'/students/{self.a.id}/profile/')
+        ctx = r.context
+        self.assertEqual(ctx['stats'], {'present': 40, 'late': 20, 'excused': 20, 'absent': 40, 'total': 120})
+        self.assertEqual(ctx['rate_30'], self.a.attendance_rate(30))
+        self.assertEqual(ctx['rate_90'], self.a.attendance_rate(90))
+        self.assertEqual(ctx['page_obj'].paginator.count, 120)
+        self.assertEqual(len(ctx['page_obj']), 30)
+
+    def test_student_without_records_has_no_rate(self):
+        ctx = self.client.get(f'/students/{self.k.id}/profile/').context
+        self.assertEqual((ctx['rate_30'], ctx['rate_90'], ctx['stats']['total']), (None, None, 0))
+
+    def test_listener_record_is_shown_but_not_counted(self):
+        d = timezone.localdate().isoformat()
+        self.client.post(f'/recitation/student/{self.a.id}/add/', {
+            'kind': 'new', 'mode': 'pages', 'from_page': '5', 'to_page': '6', 'date': d, 'partner_id': str(self.k.id)})
+        mine = self.client.get(f'/students/{self.a.id}/profile/').context['recitation']
+        his = self.client.get(f'/students/{self.k.id}/profile/').context['recitation']
+        self.assertEqual((mine['count'], mine['pages']), (1, 2))
+        self.assertEqual((his['count'], his['pages'], len(his['items'])), (0, 0, 1))
+        self.assertIsNone(his['days_since_last'])
