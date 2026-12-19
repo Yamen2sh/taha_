@@ -45,6 +45,7 @@ CAPABILITIES = {
     'stats.read': 'الإحصائيات',
     'absentees.read': 'قائمة الغائبين',
     'courses.read': 'عرض الدورات وحضورها',
+    'courses.attendance': 'تسجيل حضور الدورات (طلابها وأساتذتها)',
     'teachers.read': 'عرض الأساتذة',
     # ── الإدارة ──
     'students.manage': 'إضافة الطلاب وفصلهم وإعادتهم ونقلهم وقائمة الانتظار',
@@ -52,7 +53,9 @@ CAPABILITIES = {
     'teachers.manage': 'إضافة الأساتذة وتعديلهم وحذفهم',
     'courses.manage': 'إدارة الدورات',
     'assistant.use': 'المساعد الإحصائي',
-    'phones.manage': 'صفحة أرقام الطلاب وتصديرها',
+    'phones.manage': 'صفحة أرقام الطلاب ومجموعات واتساب وفحص العضوية',
+    'viewers.manage': 'إنشاء حسابات المشاهدين وحذفها',
+    'teachers.attendance': 'تفقّد الأساتذة غير المرتبطين بحلقة (التفقد العام)',
     # ── المطوّر ──
     'accounts.manage': 'إدارة حسابات الأساتذة وصلاحياتهم (ومنها صلاحية السبر)',
     'developer.tools': 'أدوات المطوّر: الترحيلات والكاش والذكاء الاصطناعي ونقل البيانات',
@@ -61,11 +64,13 @@ CAPABILITIES = {
 
 _TEACHER_CAPS = frozenset({
     'circles.read', 'attendance.write', 'students.read', 'students.contacts', 'students.edit',
-    'recitation.write', 'sabr.read', 'stats.read', 'absentees.read', 'courses.read', 'teachers.read',
+    'recitation.write', 'sabr.read', 'stats.read', 'absentees.read', 'courses.read', 'courses.attendance',
+    'teachers.read',
 })
 _ADMIN_CAPS = _TEACHER_CAPS | frozenset({
     'sabr.add', 'sabr.update', 'sabr.delete',
     'students.manage', 'circles.manage', 'teachers.manage', 'courses.manage', 'assistant.use', 'phones.manage',
+    'viewers.manage', 'teachers.attendance',
 })
 _ROLE_CAPS = {
     ROLE_DEVELOPER: frozenset(CAPABILITIES),

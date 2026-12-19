@@ -56,6 +56,7 @@ def _cors(response):
     response['Access-Control-Allow-Headers'] = 'Authorization, Content-Type, Accept'
     response['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
     response['Access-Control-Max-Age'] = '86400'
+    response['Access-Control-Expose-Headers'] = 'Content-Disposition'    # اسم الملف عند تنزيل CSV/PDF من نسخة الويب
     if origin:
         response['Vary'] = 'Origin'
     return response

@@ -1,22 +1,22 @@
 # واجهة التطبيق الموحَّدة `/api/app/v1/`
 
-> مولَّد آلياً من `halaqat/app_api.py` و`halaqat/permissions.py` — لا تعدّله يدوياً. التوثيق التفاعلي: `/api/docs/` (للمدير).
+> مولَّد آلياً بالأمر `python manage.py gen_api_docs` — لا تعدّله يدوياً. التوثيق التفاعلي: `/api/docs/` (للمدير).
 
 ## الاستخدام
 
 1. `POST /api/app/v1/auth/login/` بـ `{"username","password"}` ⇒ `{"ok":true,"token":"…","user":{role,capabilities,…}}`.
 2. كل طلب بعدها بترويسة `Authorization: Bearer <token>`. التوكن صالح 30 يوماً ويسقط بتغيير كلمة المرور أو تعطيل الحساب.
-3. `GET /me/` يعيد الدور والقدرات و`features` (التبويبات المقترحة)؛ **ابنِ واجهة التطبيق من `capabilities` لا من اسم الدور**، فالدور قد يتغيّر (مثلاً يُمنح الأستاذ صلاحية السبر) دون إعادة دخول.
+3. `GET /me/` يعيد الدور والقدرات و`features` (التبويبات المقترحة)؛ **ابنِ واجهة التطبيق من `capabilities` لا من اسم الدور**، فالدور قد يتغيّر دون إعادة دخول.
 4. الردّ دائماً `{"ok":true,…}` أو `{"ok":false,"error":"نص عربي"}` مع رمز HTTP (400 بيانات، 401 توكن، 403 صلاحية/نطاق، 404، 409 تعارض، 429 كثرة محاولات).
-5. التواريخ `YYYY-MM-DD`، وسنة الميلاد رقم (مثل 2012).
+5. التواريخ `YYYY-MM-DD`، وسنة الميلاد رقم. ملفات التصدير تُرجع CSV/PDF مع `Content-Disposition`.
 
 ## الأدوار
 
 | الدور | المعرّف | ما يستطيعه |
 |---|---|---|
 | إداري ومطوّر | `developer` | كل شيء، وحده يدير حسابات الأساتذة وأدوات المطوّر والنسخ الاحتياطي |
-| إداري | `admin` | يدير الطلاب والحلقات والأساتذة والدورات والمساعد الإحصائي؛ بلا مطوّر ولا حسابات |
-| أستاذ | `teacher` | حلقاته فقط: حضور وتسميع وإحصاءات وغائبون؛ يطّلع على السبر |
+| إداري | `admin` | يدير الطلاب والحلقات والأساتذة والدورات والمشاهدين والمساعد الإحصائي وواتساب؛ بلا مطوّر ولا حسابات الأساتذة |
+| أستاذ | `teacher` | حلقاته ودوراته فقط: حضور وتسميع وإحصاءات وغائبون؛ يطّلع على السبر |
 | أستاذ (يضيف السبر) | `teacher_sabr` | كالأستاذ + يضيف السبر ويعدّله لطلاب حلقاته (دون حذف) |
 | مشاهد | `viewer` | إحصاءات وسبر (إضافة وتعديل) لكل الطلاب |
 
@@ -37,13 +37,16 @@
 | `stats.read` | الإحصائيات | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `absentees.read` | قائمة الغائبين | ✅ | ✅ | ✅ | ✅ | — |
 | `courses.read` | عرض الدورات وحضورها | ✅ | ✅ | ✅ | ✅ | — |
+| `courses.attendance` | تسجيل حضور الدورات (طلابها وأساتذتها) | ✅ | ✅ | ✅ | ✅ | — |
 | `teachers.read` | عرض الأساتذة | ✅ | ✅ | ✅ | ✅ | — |
 | `students.manage` | إضافة الطلاب وفصلهم وإعادتهم ونقلهم وقائمة الانتظار | ✅ | ✅ | — | — | — |
 | `circles.manage` | إضافة الحلقات وتعديلها وحذفها وترتيبها وربط الأساتذة بها | ✅ | ✅ | — | — | — |
 | `teachers.manage` | إضافة الأساتذة وتعديلهم وحذفهم | ✅ | ✅ | — | — | — |
 | `courses.manage` | إدارة الدورات | ✅ | ✅ | — | — | — |
 | `assistant.use` | المساعد الإحصائي | ✅ | ✅ | — | — | — |
-| `phones.manage` | صفحة أرقام الطلاب وتصديرها | ✅ | ✅ | — | — | — |
+| `phones.manage` | صفحة أرقام الطلاب ومجموعات واتساب وفحص العضوية | ✅ | ✅ | — | — | — |
+| `viewers.manage` | إنشاء حسابات المشاهدين وحذفها | ✅ | ✅ | — | — | — |
+| `teachers.attendance` | تفقّد الأساتذة غير المرتبطين بحلقة (التفقد العام) | ✅ | ✅ | — | — | — |
 | `accounts.manage` | إدارة حسابات الأساتذة وصلاحياتهم (ومنها صلاحية السبر) | ✅ | — | — | — | — |
 | `developer.tools` | أدوات المطوّر: الترحيلات والكاش والذكاء الاصطناعي ونقل البيانات | ✅ | — | — | — | — |
 | `backup.send` | إرسال النسخة الاحتياطية | ✅ | — | — | — | — |
@@ -104,8 +107,10 @@
 
 | الطريقة | المسار | القدرة | الوصف |
 |---|---|---|---|
-| GET | `/api/app/v1/courses/` | `courses.read` | الدورات |
 | GET | `/api/app/v1/teachers/` | `teachers.read` | الأساتذة (الأستاذ يرى نفسه فقط) |
+| GET | `/api/app/v1/teachers/daily/` | `teachers.attendance` | الأساتذة غير المرتبطين بحلقة/دورة وتفقّد يوم |
+| POST | `/api/app/v1/teachers/daily/save/` | `teachers.attendance` | حفظ تفقّد أستاذ (يُزامَن مع حلقاته ودوراته إن وُجدت) |
+| GET | `/api/app/v1/teachers/{teacher_id}/profile/` | `teachers.read` | ملف أستاذ: حضوره من كل المصادر (الأستاذ يرى ملفه فقط) |
 
 ### إدارة الطلاب
 
@@ -148,6 +153,10 @@
 | POST | `/api/app/v1/accounts/teachers/{account_id}/sabr/` | `accounts.manage` | منح/سحب صلاحية إضافة السبر لأستاذ |
 | POST | `/api/app/v1/accounts/teachers/{account_id}/active/` | `accounts.manage` | تفعيل/تعطيل حساب أستاذ |
 | POST | `/api/app/v1/accounts/teachers/{account_id}/password/` | `accounts.manage` | تغيير كلمة مرور حساب أستاذ |
+| GET | `/api/app/v1/accounts/teachers/options/` | `accounts.manage` | خيارات الربط: حسابات حرّة وأساتذة بلا حساب |
+| POST | `/api/app/v1/accounts/teachers/create/` | `accounts.manage` | إنشاء حساب أستاذ وربطه به |
+| POST | `/api/app/v1/accounts/teachers/link/` | `accounts.manage` | ربط حساب موجود بأستاذ |
+| POST | `/api/app/v1/accounts/teachers/{account_id}/unlink/` | `accounts.manage` | فكّ ربط حساب أستاذ (يبقى الحساب بلا وصول حتى يُربط من جديد) |
 
 ### المطوّر
 
@@ -159,3 +168,38 @@
 | POST | `/api/app/v1/developer/ai/save/` | `developer.tools` | حفظ إعدادات المساعد (البرومت) |
 | POST | `/api/app/v1/developer/ai/test/` | `developer.tools` | اختبار اتصال الذكاء الاصطناعي |
 | POST | `/api/app/v1/developer/backup/telegram/` | `backup.send` | إرسال نسخة احتياطية إلى تلغرام |
+
+### الدورات
+
+| الطريقة | المسار | القدرة | الوصف |
+|---|---|---|---|
+| GET | `/api/app/v1/courses/` | `courses.read` | الدورات وبطاقاتها (عدد الطلاب ونسبة حضور اليوم وحالة التسجيل) |
+| GET | `/api/app/v1/courses/{course_id}/` | `courses.read` | دورة: طلابها وحالة حضور يوم وأساتذتها |
+| POST | `/api/app/v1/courses/{course_id}/attendance/` | `courses.attendance` | حفظ حضور طالب أو أستاذ في دورة |
+| POST | `/api/app/v1/courses/{course_id}/update/` | `courses.manage` | تعديل دورة (ما لم يُرسل يبقى كما هو) |
+| POST | `/api/app/v1/courses/{course_id}/delete/` | `courses.manage` | حذف دورة وسجلات حضورها |
+
+### الحسابات
+
+| الطريقة | المسار | القدرة | الوصف |
+|---|---|---|---|
+| GET | `/api/app/v1/accounts/viewers/` | `viewers.manage` | حسابات المشاهدين |
+| POST | `/api/app/v1/accounts/viewers/create/` | `viewers.manage` | إنشاء حساب مشاهد (إحصائيات وسبر) |
+| POST | `/api/app/v1/accounts/viewers/{user_id}/delete/` | `viewers.manage` | حذف حساب مشاهد |
+
+### واتساب
+
+| الطريقة | المسار | القدرة | الوصف |
+|---|---|---|---|
+| GET | `/api/app/v1/whatsapp/groups/` | `phones.manage` | روابط المجموعات: العامة وحلقاتها |
+| POST | `/api/app/v1/whatsapp/groups/general/` | `phones.manage` | حفظ رابط المجموعة العامة (يُتحقق من صيغته) |
+| POST | `/api/app/v1/whatsapp/groups/check/` | `phones.manage` | فحص عضوية مجموعة (أو كل المجموعات) عبر WAHA مع سبب الفشل بدقة إن تعذّر |
+| GET | `/api/app/v1/whatsapp/groups/status/` | `phones.manage` | حالة عضوية كل طالب في مجموعة حلقته والعامة (من آخر فحص) |
+
+### التصدير
+
+| الطريقة | المسار | القدرة | الوصف |
+|---|---|---|---|
+| GET | `/api/app/v1/exports/attendance.csv` | `circles.read` | تصدير حضور يوم (CSV) لكل الحلقات أو حلقة |
+| GET | `/api/app/v1/exports/course-attendance.csv` | `courses.read` | تصدير حضور دورة (CSV) |
+| GET | `/api/app/v1/exports/stats.pdf` | `stats.read` | تقرير الإحصائيات (PDF) بنفس فلاتر صفحة الإحصائيات |

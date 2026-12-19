@@ -33,6 +33,7 @@ from django.views.decorators.csrf import csrf_exempt
 from . import cache_utils, permissions as P, roles, throttle, views
 from . import teacher_api as T
 from .forms import CircleForm, CourseForm, StudentForm, TeacherForm
+from django.contrib.auth.models import User
 from .models import (Attendance, Circle, Course, Recitation, Sabr, Student, Teacher,
                      TeacherAccount, age_from_birth_date)
 
@@ -97,7 +98,8 @@ def authenticate(request):
     return AppAuth(user, role, circles)
 
 
-def route(method, pattern, cap=None, summary='', *, params=None, body=None, tag='عام', doc=''):
+def route(method, pattern, cap=None, summary='', *, params=None, body=None, tag='عام', doc='',
+          content='application/json'):
     """
     يسجّل نقطة: المسار + الطريقة + القدرة المطلوبة (None = أي حساب صالح).
     المُزيِّن يتولّى CORS وعدم التخزين المؤقت (preflight) والمصادقة وفحص القدرة وطريقة HTTP.
@@ -117,7 +119,7 @@ def route(method, pattern, cap=None, summary='', *, params=None, body=None, tag=
             return fn(request, auth, *args, **kwargs)
         ROUTES.append({'path': pattern, 'method': method, 'cap': cap, 'view': view, 'summary': summary,
                        'params': params or [], 'body': body, 'tag': tag, 'doc': doc or (fn.__doc__ or '').strip(),
-                       'name': fn.__name__, 'public': False})
+                       'name': fn.__name__, 'public': False, 'content': content})
         return view
     return decorator
 
@@ -134,7 +136,7 @@ def public_route(method, pattern, summary='', *, body=None, tag='الدخول', 
             return fn(request, *args, **kwargs)
         ROUTES.append({'path': pattern, 'method': method, 'cap': None, 'view': view, 'summary': summary,
                        'params': [], 'body': body, 'tag': tag, 'doc': doc or (fn.__doc__ or '').strip(),
-                       'name': fn.__name__, 'public': True})
+                       'name': fn.__name__, 'public': True, 'content': 'application/json'})
         return view
     return decorator
 
@@ -167,13 +169,21 @@ def shim_request(auth, method='GET', data=None, query=None):
     return req
 
 
-def call_view(view, auth, data=None, query=None, method='POST'):
+def call_view(view, auth, data=None, query=None, method='POST', args=()):
     """يستدعي دالة موقع تُرجع JSON ويمرّر ردّها كما هو (مع الحفاظ على رمز الخطأ)."""
-    response = view(shim_request(auth, method, data, query))
+    from django.core.exceptions import PermissionDenied
+    from django.http import Http404
+    try:
+        response = view(shim_request(auth, method, data, query), *args)
+    except Http404:
+        return _err('العنصر غير موجود أو ليس ضمن نطاقك.', status=404)
+    except PermissionDenied:
+        return _err('غير مسموح.', status=403)
     if isinstance(response, JsonResponse):
         return response
-    # إعادة توجيه (نجاح بلا JSON) — نردّ بنجاح عام
-    return _ok()
+    if response.status_code in (301, 302, 303, 307, 308):     # إعادة توجيه = نجاح بلا JSON
+        return _ok()
+    return response                                            # ملف (CSV/PDF) أو استجابة نصية كما هي
 
 
 def _safe(value):
@@ -623,15 +633,6 @@ def stats(request, auth):
 #  الدورات والأساتذة (قراءة)
 # ══════════════════════════════════════════════════════════════
 
-@route('GET', 'courses/', 'courses.read', 'الدورات', tag='الدورات والأساتذة')
-def courses(request, auth):
-    qs = Course.objects.prefetch_related('teachers', 'students').order_by('-id')
-    if auth.scoped:
-        qs = qs.filter(teachers=auth.teacher)
-    return _ok(courses=[{'id': c.id, 'name': c.name, 'student_count': c.students.count(),
-                         'teachers': [{'id': t.id, 'name': t.name} for t in c.teachers.all()]} for c in qs])
-
-
 @route('GET', 'teachers/', 'teachers.read', 'الأساتذة (الأستاذ يرى نفسه فقط)', tag='الدورات والأساتذة')
 def teachers_list(request, auth):
     qs = Teacher.objects.annotate(circle_count=Count('circles', distinct=True)).order_by('name')
@@ -893,8 +894,9 @@ def account_password(request, auth, account_id):
     if acc is None:
         return _err('الحساب غير موجود.', status=404)
     password = str(_body(request).get('password') or '')
-    if len(password) < 6:
-        return _err('كلمة المرور قصيرة (6 أحرف على الأقل).')
+    problem = _password_problem(password, acc.user)
+    if problem:
+        return _err(problem)
     acc.user.set_password(password)
     acc.user.save(update_fields=['password'])           # تغييرها يُسقط توكنات الحساب القديمة
     views._log_admin_action(shim_request(auth), f'🔑 تغيير كلمة مرور (تطبيق): {acc.user.get_username()}')
@@ -938,6 +940,659 @@ def developer_backup(request, auth):
     return call_view(views.send_all_data_telegram, auth)
 
 
+
+# ══════════════════════════════════════════════════════════════
+#  الدورات (عرض + حضور + إدارة)
+# ══════════════════════════════════════════════════════════════
+
+def _own_course(auth, course_id):
+    return views._own_courses(auth.user, Course.objects.prefetch_related('teachers')).filter(pk=course_id).first()
+
+
+@route('GET', 'courses/', 'courses.read', 'الدورات وبطاقاتها (عدد الطلاب ونسبة حضور اليوم وحالة التسجيل)',
+       tag='الدورات')
+def courses(request, auth):
+    today = timezone.localdate()
+    _qs, cards = views._course_cards(auth.user, today)
+    return _ok(today=today.isoformat(), courses=[{
+        'id': c['course'].id, 'name': c['course'].name, 'description': c['course'].description,
+        'student_count': c['student_count'], 'today_rate': c['today_rate'], 'status': c['card_status'],
+        'teachers': [{'id': t.id, 'name': t.name} for t in c['course'].teachers.all()]} for c in cards])
+
+
+@route('GET', 'courses/<int:course_id>/', 'courses.read', 'دورة: طلابها وحالة حضور يوم وأساتذتها',
+       params=[{'name': 'date', 'in': 'query', 'description': 'YYYY-MM-DD (الافتراضي اليوم)'}], tag='الدورات')
+def course_detail(request, auth, course_id):
+    course = _own_course(auth, course_id)
+    if course is None:
+        return _err('الدورة غير موجودة أو ليست من دوراتك.', status=404)
+    raw = request.GET.get('date')
+    day = _date(raw) if raw else timezone.localdate()
+    if day is None:
+        return _err('صيغة التاريخ غير صحيحة (YYYY-MM-DD).')
+    from .models import CourseAttendance, CourseTeacherAttendance
+    students = list(course.current_students().select_related('circle').order_by('name'))
+    status = dict(CourseAttendance.objects.filter(course=course, date=day).values_list('student_id', 'status'))
+    history = views._attendance_history(CourseAttendance, {'course': course}, [s.id for s in students], day)
+    t_status = dict(CourseTeacherAttendance.objects.filter(course=course, date=day).values_list('teacher_id', 'status'))
+    counts = {k: sum(1 for s in students if status.get(s.id) == k) for k in ('present', 'late', 'excused', 'absent')}
+    return _ok(
+        date=day.isoformat(),
+        course={'id': course.id, 'name': course.name, 'description': course.description},
+        students=[{'id': s.id, 'name': s.name, 'circle': s.circle.name if s.circle_id else None,
+                   'status': status.get(s.id), 'history': history.get(s.id)} for s in students],
+        teachers=[{'id': t.id, 'name': t.name, 'status': t_status.get(t.id)} for t in course.teachers.all()],
+        counts=counts, rate_30d=course.attendance_rate(30))
+
+
+@route('POST', 'courses/<int:course_id>/attendance/', 'courses.attendance', 'حفظ حضور طالب أو أستاذ في دورة',
+       body={'type': 'object', 'required': ['date', 'entity_id', 'status'], 'properties': {
+           'date': {'type': 'string', 'format': 'date'}, 'kind': {'type': 'string', 'enum': ['student', 'teacher']},
+           'entity_id': {'type': 'integer'}, 'status': {'type': 'string', 'enum': ['present', 'late', 'excused', 'absent']}}},
+       tag='الدورات')
+def course_attendance(request, auth, course_id):
+    if _own_course(auth, course_id) is None:
+        return _err('الدورة غير موجودة أو ليست من دوراتك.', status=404)
+    return call_view(views.save_course_attendance, auth, _body(request), args=(course_id,))
+
+
+@route('POST', 'courses/<int:course_id>/update/', 'courses.manage', 'تعديل دورة (ما لم يُرسل يبقى كما هو)',
+       body={'type': 'object', 'description': 'name, description, teachers: [ids], students: [ids], new_teacher_name'},
+       tag='الدورات')
+def course_update(request, auth, course_id):
+    course = Course.objects.filter(pk=course_id).first()
+    if course is None:
+        return _err('الدورة غير موجودة.', status=404)
+    data = {'name': course.name, 'description': course.description,
+            'teachers': list(course.teachers.values_list('pk', flat=True)),
+            'students': list(course.current_students().values_list('pk', flat=True))}
+    data.update({k: ('' if v is None else v) for k, v in _body(request).items()})
+    form = CourseForm(data, instance=course)
+    if not form.is_valid():
+        return _err(_form_errors(form))
+    form.save()
+    views._log_admin_action(shim_request(auth), f'✏️ تعديل دورة (تطبيق): {course.name}')
+    return _ok(course={'id': course.id, 'name': course.name})
+
+
+@route('POST', 'courses/<int:course_id>/delete/', 'courses.manage', 'حذف دورة وسجلات حضورها', tag='الدورات')
+def course_delete(request, auth, course_id):
+    course = Course.objects.filter(pk=course_id).first()
+    if course is None:
+        return _err('الدورة غير موجودة.', status=404)
+    name = course.name
+    course.delete()
+    views._log_admin_action(shim_request(auth), f'🗑 حذف دورة (تطبيق): {name}')
+    return _ok(deleted=course_id)
+
+
+# ══════════════════════════════════════════════════════════════
+#  الأساتذة: التفقد العام وملف الأستاذ
+# ══════════════════════════════════════════════════════════════
+
+@route('GET', 'teachers/daily/', 'teachers.attendance', 'الأساتذة غير المرتبطين بحلقة/دورة وتفقّد يوم',
+       params=[{'name': 'date', 'in': 'query'}], tag='الدورات والأساتذة')
+def teachers_daily(request, auth):
+    raw = request.GET.get('date')
+    day = _date(raw) if raw else timezone.localdate()
+    if day is None:
+        return _err('صيغة التاريخ غير صحيحة (YYYY-MM-DD).')
+    from .models import TeacherDailyAttendance
+    free = cache_utils.free_teachers()
+    status = dict(TeacherDailyAttendance.objects.filter(date=day, teacher_id__in=[t['id'] for t in free])
+                  .values_list('teacher_id', 'status'))
+    return _ok(date=day.isoformat(), teachers=[{'id': t['id'], 'name': t['name'], 'status': status.get(t['id'])}
+                                               for t in free])
+
+
+@route('POST', 'teachers/daily/save/', 'teachers.attendance', 'حفظ تفقّد أستاذ (يُزامَن مع حلقاته ودوراته إن وُجدت)',
+       body={'type': 'object', 'required': ['date', 'entity_id', 'status'], 'properties': {
+           'date': {'type': 'string', 'format': 'date'}, 'entity_id': {'type': 'integer'},
+           'status': {'type': 'string', 'enum': ['present', 'late', 'excused', 'absent']}}},
+       tag='الدورات والأساتذة')
+def teachers_daily_save(request, auth):
+    return call_view(views.save_teacher_attendance_general, auth, _body(request))
+
+
+@route('GET', 'teachers/<int:teacher_id>/profile/', 'teachers.read', 'ملف أستاذ: حضوره من كل المصادر (الأستاذ يرى ملفه فقط)',
+       params=[{'name': 'limit', 'in': 'query'}, {'name': 'offset', 'in': 'query'}], tag='الدورات والأساتذة')
+def teacher_profile(request, auth, teacher_id):
+    if auth.scoped and auth.teacher.id != teacher_id:
+        return _err('يطّلع الأستاذ على ملفه فقط.', status=403)
+    teacher = Teacher.objects.filter(pk=teacher_id).first()
+    if teacher is None:
+        return _err('الأستاذ غير موجود.', status=404)
+    data = views._teacher_profile_data(teacher)
+    limit = max(1, min(_int(request.GET.get('limit'), 30), 200))
+    offset = max(0, _int(request.GET.get('offset'), 0))
+    rows = data['combined']
+    return _ok(teacher={'id': teacher.id, 'name': teacher.name},
+               stats=data['stats'], monthly=_safe(data['monthly']), monthly_total=_safe(data['monthly_total']),
+               total=len(rows), limit=limit, offset=offset,
+               records=[{'date': r['date'].isoformat(), 'status': r['status'], 'source': r['source']}
+                        for r in rows[offset:offset + limit]],
+               circles=[{'id': c.id, 'name': c.name} for c in teacher.circles.all()],
+               courses=[{'id': c.id, 'name': c.name} for c in teacher.courses.all()])
+
+
+# ══════════════════════════════════════════════════════════════
+#  إنشاء الحسابات وربطها (المطوّر للأساتذة، والإداريون للمشاهدين)
+# ══════════════════════════════════════════════════════════════
+
+def _password_problem(password, user=None):
+    """يطبّق AUTH_PASSWORD_VALIDATORS نفسها (الطول، الشائعة، الأرقام فقط…). يعيد نص المشكلة أو None."""
+    from django.contrib.auth import password_validation
+    from django.core.exceptions import ValidationError
+    if not password:
+        return 'كلمة المرور مطلوبة.'
+    try:
+        password_validation.validate_password(password, user=user)
+    except ValidationError as exc:
+        return ' '.join(exc.messages)
+    return None
+
+
+@route('GET', 'accounts/teachers/options/', 'accounts.manage',
+       'خيارات الربط: حسابات حرّة وأساتذة بلا حساب', tag='الحسابات (المطوّر)')
+def accounts_options(request, auth):
+    linked_users = TeacherAccount.objects.values_list('user_id', flat=True)
+    linked_teachers = TeacherAccount.objects.values_list('teacher_id', flat=True)
+    free_users = User.objects.filter(is_superuser=False).exclude(pk__in=linked_users).order_by('username')
+    return _ok(free_users=[{'id': u.id, 'username': u.username} for u in free_users],
+               teachers_without=[{'id': t.id, 'name': t.name} for t in Teacher.objects.exclude(pk__in=linked_teachers).order_by('name')])
+
+
+@route('POST', 'accounts/teachers/create/', 'accounts.manage', 'إنشاء حساب أستاذ وربطه به',
+       body={'type': 'object', 'required': ['teacher_id', 'username', 'password'], 'properties': {
+           'teacher_id': {'type': 'integer'}, 'username': {'type': 'string'}, 'password': {'type': 'string'},
+           'can_add_sabr': {'type': 'boolean'}}},
+       tag='الحسابات (المطوّر)')
+def account_create(request, auth):
+    from django.contrib.auth.models import Group
+    data = _body(request)
+    teacher = Teacher.objects.filter(pk=_int(data.get('teacher_id'))).first()
+    username = str(data.get('username') or '').strip()
+    password = str(data.get('password') or '')
+    if teacher is None:
+        return _err('اختر الأستاذ أولاً.')
+    if not username:
+        return _err('اسم المستخدم مطلوب.')
+    if User.objects.filter(username=username).exists():
+        return _err(f'اسم المستخدم «{username}» مستخدم بالفعل.', status=409)
+    if TeacherAccount.objects.filter(teacher=teacher).exists():
+        return _err(f'للأستاذ «{teacher.name}» حساب مربوط بالفعل — افكّ الربط أولاً.', status=409)
+    problem = _password_problem(password, User(username=username))
+    if problem:
+        return _err(problem)
+    with transaction.atomic():
+        user = User.objects.create_user(username=username, password=password)
+        user.groups.add(Group.objects.get_or_create(name=roles.TEACHER_GROUP)[0])
+        acc = TeacherAccount.objects.create(user=user, teacher=teacher, can_add_sabr=bool(data.get('can_add_sabr')))
+    views._log_admin_action(shim_request(auth), f'👤 حساب أستاذ جديد (تطبيق): {username} ← {teacher.name}')
+    return _ok(account=_account_json(acc))
+
+
+@route('POST', 'accounts/teachers/link/', 'accounts.manage', 'ربط حساب موجود بأستاذ',
+       body={'type': 'object', 'required': ['user_id', 'teacher_id']}, tag='الحسابات (المطوّر)')
+def account_link(request, auth):
+    from django.contrib.auth.models import Group
+    data = _body(request)
+    user = User.objects.filter(pk=_int(data.get('user_id'))).first()
+    teacher = Teacher.objects.filter(pk=_int(data.get('teacher_id'))).first()
+    if not (user and teacher):
+        return _err('اختر الحساب والأستاذ.')
+    if user.is_superuser:
+        return _err('حساب المدير العام يرى كل الحلقات ولا يُربط بأستاذ.')
+    if TeacherAccount.objects.filter(user=user).exists():
+        return _err('هذا الحساب مربوط بأستاذ بالفعل — افكّ الربط أولاً.', status=409)
+    if TeacherAccount.objects.filter(teacher=teacher).exists():
+        return _err(f'للأستاذ «{teacher.name}» حساب مربوط بالفعل.', status=409)
+    user.groups.add(Group.objects.get_or_create(name=roles.TEACHER_GROUP)[0])
+    acc = TeacherAccount.objects.create(user=user, teacher=teacher)
+    views._log_admin_action(shim_request(auth), f'🔗 ربط حساب (تطبيق): {user.get_username()} ← {teacher.name}')
+    return _ok(account=_account_json(acc))
+
+
+@route('POST', 'accounts/teachers/<int:account_id>/unlink/', 'accounts.manage',
+       'فكّ ربط حساب أستاذ (يبقى الحساب بلا وصول حتى يُربط من جديد)', tag='الحسابات (المطوّر)')
+def account_unlink(request, auth, account_id):
+    from django.contrib.auth.models import Group
+    acc = TeacherAccount.objects.select_related('user', 'teacher').filter(pk=account_id).first()
+    if acc is None:
+        return _err('الحساب غير موجود.', status=404)
+    who, name = acc.user.get_username(), acc.teacher.name
+    acc.user.groups.add(Group.objects.get_or_create(name=roles.TEACHER_GROUP)[0])
+    acc.delete()
+    views._log_admin_action(shim_request(auth), f'✂️ فكّ ربط حساب (تطبيق): {who} ← {name}')
+    return _ok(unlinked=account_id)
+
+
+@route('GET', 'accounts/viewers/', 'viewers.manage', 'حسابات المشاهدين', tag='الحسابات')
+def viewers_list(request, auth):
+    return _ok(viewers=[{'id': u.id, 'username': u.username, 'active': u.is_active}
+                        for u in views._viewer_users().order_by('username')])
+
+
+@route('POST', 'accounts/viewers/create/', 'viewers.manage', 'إنشاء حساب مشاهد (إحصائيات وسبر)',
+       body={'type': 'object', 'required': ['username', 'password']}, tag='الحسابات')
+def viewer_create(request, auth):
+    from django.contrib.auth.models import Group
+    from .forms import ViewerAccountForm
+    form = ViewerAccountForm(_body(request))
+    if not form.is_valid():
+        return _err(_form_errors(form))
+    user = User.objects.create_user(username=form.cleaned_data['username'], password=form.cleaned_data['password'])
+    user.groups.add(Group.objects.get_or_create(name=roles.VIEWER_GROUP)[0])
+    views._log_admin_action(shim_request(auth), f'👁 إنشاء حساب مشاهد (تطبيق): {user.username}')
+    return _ok(viewer={'id': user.id, 'username': user.username})
+
+
+@route('POST', 'accounts/viewers/<int:user_id>/delete/', 'viewers.manage', 'حذف حساب مشاهد', tag='الحسابات')
+def viewer_delete(request, auth, user_id):
+    user = views._viewer_users().filter(pk=user_id).first()
+    if user is None:
+        return _err('الحساب غير موجود.', status=404)
+    name = user.username
+    user.delete()
+    views._log_admin_action(shim_request(auth), f'🗑 حذف حساب مشاهد (تطبيق): {name}')
+    return _ok(deleted=user_id)
+
+
+# ══════════════════════════════════════════════════════════════
+#  مجموعات واتساب (WAHA): ضبط الروابط وفحص العضوية
+# ══════════════════════════════════════════════════════════════
+
+@route('GET', 'whatsapp/groups/', 'phones.manage', 'روابط المجموعات: العامة وحلقاتها', tag='واتساب')
+def wa_groups(request, auth):
+    from . import group_views
+    cfg = group_views._general()
+    return _ok(general_invite=cfg.general_invite if cfg else '',
+               circles=[{'id': c.id, 'name': c.name, 'invite': c.whatsapp_group_invite or ''}
+                        for c in Circle.objects.order_by('display_order', 'name')])
+
+
+@route('POST', 'whatsapp/groups/general/', 'phones.manage', 'حفظ رابط المجموعة العامة (يُتحقق من صيغته)',
+       body={'type': 'object', 'required': ['general_invite'], 'properties': {'general_invite': {'type': 'string'}}},
+       tag='واتساب', doc='رابط حلقة بعينها يُحفظ عبر `circles/{id}/update/` بالحقل whatsapp_group_invite.')
+def wa_general(request, auth):
+    from django.core.exceptions import ValidationError
+    from .models import WhatsAppGroupSettings
+    from .whatsapp_groups import validate_invite_link
+    invite = str(_body(request).get('general_invite') or '').strip()
+    try:
+        validate_invite_link(invite)
+    except ValidationError as exc:
+        return _err(' '.join(exc.messages))
+    WhatsAppGroupSettings.objects.update_or_create(pk=1, defaults={'general_invite': invite})
+    return _ok(general_invite=invite)
+
+
+@route('POST', 'whatsapp/groups/check/', 'phones.manage',
+       'فحص عضوية مجموعة (أو كل المجموعات) عبر WAHA مع سبب الفشل بدقة إن تعذّر',
+       body={'type': 'object', 'properties': {'circle_id': {'type': 'integer'}}}, tag='واتساب',
+       doc='لا يرسل أي رسالة. يستعمل طلب WAHA واحداً `/groups` لكل المجموعات. النتائج تُحفظ مؤقتاً خمس دقائق '
+           'وتُقرأ من `whatsapp/groups/status/`. `complete=false` ⇒ في المجموعة أعضاء بلا رقم ظاهر (@lid) فلا يُجزم بالغياب.')
+def wa_check(request, auth):
+    from django.core.cache import caches
+    from . import group_views
+    from .whatsapp_groups import GroupLookupError, fetch_groups
+    circle_id = _int(_body(request).get('circle_id'))
+    circles = Circle.objects.filter(pk=circle_id) if circle_id else Circle.objects.all()
+    if circle_id and not circles.exists():
+        return _err('الحلقة غير موجودة.', status=404)
+    cfg = group_views._general()
+    targets = {}                                                    # الرابط ⇒ الاسم الظاهر
+    for c in circles.exclude(whatsapp_group_invite=''):
+        targets[c.whatsapp_group_invite] = f'حلقة {c.name}'
+    if cfg and cfg.general_invite:
+        targets[cfg.general_invite] = 'المجموعة العامة'
+    if not targets:
+        return _err('لم يُضبط أي رابط مجموعة؛ أضف الروابط أولاً.')
+    for invite in targets:
+        caches['memory'].delete(group_views._key(invite))
+    outcomes = fetch_groups(list(targets))                          # طلب `/groups` واحد لكل الروابط
+    results = []
+    for invite, label in targets.items():
+        data = outcomes.get(invite)
+        if data is None or isinstance(data, GroupLookupError):
+            results.append({'group': label, 'ok': False, 'error': str(data or 'تعذّر الفحص.')})
+        else:
+            caches['memory'].set(group_views._key(invite), data, 300)
+            results.append({'group': label, 'ok': True, 'complete': bool(data.get('complete', False)),
+                            'members_known': len(data['numbers'])})
+    return _ok(results=results)
+
+
+@route('GET', 'whatsapp/groups/status/', 'phones.manage', 'حالة عضوية كل طالب في مجموعة حلقته والعامة (من آخر فحص)',
+       params=[{'name': 'circle_id', 'in': 'query'}], tag='واتساب')
+def wa_status(request, auth):
+    from . import group_views
+    qs = Student.objects.filter(circle__isnull=False, withdrawn_at__isnull=True, parked_at__isnull=True,
+                                waiting_since__isnull=True).select_related('circle').prefetch_related('extra_phones')
+    circle_id = _int(request.GET.get('circle_id'))
+    if circle_id:
+        qs = qs.filter(circle_id=circle_id)
+    rows = group_views.group_rows(list(qs.order_by('circle__name', 'name')))
+    return _ok(rows=[{'student': {'id': r['student'].id, 'name': r['student'].name,
+                                  'circle': r['student'].circle.name},
+                      'general': _safe(r['general']), 'circle_group': _safe(r['circle_status'])} for r in rows])
+
+
+# ══════════════════════════════════════════════════════════════
+#  أرقام الطالب (معاينة ثم تأكيد) — نفس منطق صفحة «أرقام الطالب» في الموقع
+# ══════════════════════════════════════════════════════════════
+
+def _contacts_student(auth, student_id):
+    """الطالب + (ردّ خطأ) بعد فحص القدرة والنطاق؛ الأستاذ يصل لطلاب حلقاته فقط."""
+    if not auth.has('students.contacts'):
+        return None, _err('هذه العملية غير متاحة لدورك (%s).' % P.ROLE_LABELS[auth.role], status=403)
+    return _get_student(auth, student_id)
+
+
+@route('GET', 'students/<int:student_id>/phones/', 'students.contacts',
+       'أرقام الطالب كلها بترتيب أولوياتها (الأساسي والاحتياطي والإضافية)', tag='الطلاب',
+       doc='كل رقم: `key` (`primary` | `alt1` | `alt2` | `extra:<id>`) والصفة والرقم وصيغة واتساب. '
+           'تُستعمل `key` في عمليات التعديل والحذف والترتيب.')
+def student_phones(request, auth, student_id):
+    student, error = _contacts_student(auth, student_id)
+    if error:
+        return error
+    return _ok(student={'id': student.id, 'name': student.name}, phones=student.phone_entries())
+
+
+@route('POST', 'students/<int:student_id>/phones/preview/', 'students.edit',
+       'معاينة تغيير في أرقام الطالب (إضافة/تعديل/حذف/ترتيب) — لا يُحفظ شيء',
+       body={'type': 'object', 'required': ['action'], 'properties': {
+           'action': {'type': 'string', 'enum': ['add', 'edit', 'delete', 'move']},
+           'number': {'type': 'string', 'description': 'add/edit'},
+           'label': {'type': 'string', 'description': 'add/edit — صفة صاحب الرقم'},
+           'priority': {'type': 'integer', 'description': 'add (اختياري) / move — الموضع بدءاً من 1'},
+           'key': {'type': 'string', 'description': 'edit/delete/move — من `phones/`'}}},
+       tag='الطلاب',
+       doc='الخطوة الأولى: يُرجع `description` و`token` صالحاً 30 دقيقة. اعرض الوصف على المستخدم ثم أرسل '
+           'الرمز إلى `phones/confirm/`.')
+def student_phones_preview(request, auth, student_id):
+    from . import contact_ops
+    student, error = _contacts_student(auth, student_id)
+    if error:
+        return error
+    try:
+        token, description, entries = contact_ops.build_preview(student, auth.user.pk, _body(request))
+    except ValueError as exc:
+        return _err(str(exc))
+    return _ok(token=token, description=description, expires_in=contact_ops.MAX_AGE, phones=entries)
+
+
+@route('POST', 'students/<int:student_id>/phones/confirm/', 'students.edit',
+       'تأكيد تغيير أرقام عُرضت معاينته ⇒ حفظ + إشعار تلغرام',
+       body={'type': 'object', 'required': ['token'], 'properties': {'token': {'type': 'string'}}},
+       tag='الطلاب',
+       doc='409 إن تغيّرت الأرقام منذ المعاينة أو سبق تأكيد الرمز؛ أعد المعاينة.')
+def student_phones_confirm(request, auth, student_id):
+    from . import contact_ops
+    student, error = _contacts_student(auth, student_id)
+    if error:
+        return error
+    token = str(_body(request).get('token') or '')
+    try:
+        student, detail = contact_ops.apply_confirmed(
+            token, auth.user.pk, student.pk,
+            may_edit=lambda s: (not auth.scoped) or roles.can_use_student(auth.user, s))
+    except contact_ops.ContactConflict as exc:
+        return _err(str(exc), status=409)
+    except ValueError as exc:
+        return _err(str(exc))
+    contact_ops.notify(student, detail, auth.user.get_username())
+    cache_utils.invalidate_reference()
+    return _ok(description=detail, phones=Student.objects.get(pk=student.pk).phone_entries())
+
+
+@route('POST', 'students/phones/import/', 'phones.manage',
+       'استيراد أرقام الطلاب من ملف Excel (الصادر من صفحة أرقام الطلاب)',
+       body={'type': 'object', 'required': ['file'], 'properties': {
+           'file': {'type': 'string', 'format': 'binary', 'description': 'ملف .xlsx'}}},
+       tag='الطلاب', content='multipart/form-data',
+       doc='يُحدَّث ما في الخلايا غير الفارغة فقط (للمسح اكتب «-»). المطابقة بالمعرّف ثم الاسم والحلقة. '
+           'الحد الأقصى 10 ميغابايت. الإرسال multipart بحقل `file`.')
+def students_phones_import(request, auth):
+    upload = request.FILES.get('file')
+    if not upload:
+        return _err('اختر ملف Excel أولاً (الحقل: file).')
+    if upload.size > 10 * 1024 * 1024:
+        return _err('حجم الملف أكبر من 10 ميغابايت.')
+    allowed = list(Circle.objects.values_list('id', flat=True))
+    try:
+        report, count = views._import_phones_xlsx(upload, allowed)
+    except Exception as exc:                          # noqa: BLE001 — رسالة واضحة للمستخدم كما في الموقع
+        return _err(f'تعذّر قراءة الملف: {exc}')
+    who = auth.user.get_username()
+    from .telegram_utils import queue_telegram_line
+    for st in Student.objects.filter(pk__in=report['changed_ids']).prefetch_related('extra_phones'):
+        summary = '، '.join(f'{e["number"]} ({e["label"] or "بلا صفة"})' for e in st.phone_entries())
+        queue_telegram_line(f'📞 تحديث أرقام {st.name} من Excel: {summary or "لا أرقام"}', who=who)
+    views._log_admin_action(shim_request(auth, 'POST'), f'📥 استيراد أرقام الطلاب (تطبيق): {count} طالب')
+    cache_utils.invalidate_reference()
+    cache_utils.invalidate_stats()
+    return _ok(updated=report['updated'], skipped=report['skipped'], not_found=report['not_found'],
+               lines=report['lines'])
+
+
+# ══════════════════════════════════════════════════════════════
+#  رسائل الغياب عبر واتساب (معاينة المستلمين ثم تأكيد صريح)
+# ══════════════════════════════════════════════════════════════
+
+@route('POST', 'whatsapp/absent/preview/', 'phones.manage',
+       'معاينة رسائل الغياب: من سيُرسَل إليه وبأي نص — لا يُرسل شيء',
+       body={'type': 'object', 'required': ['date', 'message'], 'properties': {
+           'date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+           'circle_id': {'type': 'integer', 'description': 'اختياري: حلقة واحدة (الافتراضي كل الحلقات)'},
+           'message': {'type': 'string', 'description': 'المتغيّرات: {student_name} {circle_name} {date} {week_absences} {month_absences}'}}},
+       tag='واتساب',
+       doc='يُرجع `people` (الغائبون وأرقامهم و`can_send`) و`token` صالحاً 30 دقيقة. '
+           'الإرسال الفعلي في `whatsapp/absent/confirm/`.')
+def wa_absent_preview(request, auth):
+    from django.core import signing
+    from .forms import WhatsAppAbsentForm
+    from .whatsapp_utils import normalize_chat_id
+    import secrets
+    data = _body(request)
+    form = WhatsAppAbsentForm({'date': data.get('date') or '', 'circle': data.get('circle_id') or '',
+                               'message': data.get('message') or ''})
+    if not form.is_valid():
+        return _err(_form_errors(form))
+    day, circle = form.cleaned_data['date'], form.cleaned_data['circle']
+    records = Attendance.objects.filter(
+        date=day, status='absent', student__circle__isnull=False,
+        student__withdrawn_at__isnull=True, student__parked_at__isnull=True, student__waiting_since__isnull=True,
+    ).select_related('student', 'student__circle').prefetch_related('student__extra_phones').order_by(
+        'student__circle__name', 'student__name', 'student_id')
+    if circle:
+        records = records.filter(student__circle=circle)
+    people = [{'id': r.student_id, 'name': r.student.name, 'circle': r.student.circle.name,
+               'circle_id': r.student.circle_id, 'phones': r.student.phones(), 'entries': r.student.phone_entries(),
+               'can_send': any(normalize_chat_id(p) for p in r.student.phones())} for r in records]
+    payload = {'user': auth.user.pk, 'date': day.isoformat(), 'circle': circle.pk if circle else None,
+               'message': form.cleaned_data['message'], 'people': people, 'nonce': secrets.token_hex(24)}
+    return _ok(token=signing.dumps(payload, salt='whatsapp-preview', compress=True), expires_in=1800,
+               date=day.isoformat(), circle=({'id': circle.id, 'name': circle.name} if circle else None),
+               message=payload['message'],
+               people=[{k: v for k, v in p.items() if k != 'entries'} for p in people])
+
+
+@route('POST', 'whatsapp/absent/confirm/', 'phones.manage',
+       'تأكيد المستلمين وبدء الإرسال الفعلي (خيط خلفي، رسالة واحدة في كل مرة)',
+       body={'type': 'object', 'required': ['token', 'recipients'], 'properties': {
+           'token': {'type': 'string'},
+           'recipients': {'type': 'array', 'items': {'type': 'integer'},
+                          'description': 'معرّفات الطلاب المختارة من `people` (يجب أن يكون `can_send` صحيحاً)'}}},
+       tag='واتساب',
+       doc='يعيد فوراً؛ الإرسال يستغرق دقائق ويصل تقريره إلى تلغرام. 409 إن كان هناك إرسال جارٍ أو سبق تأكيد '
+           'المعاينة أو تغيّرت بيانات المستلمين.')
+def wa_absent_confirm(request, auth):
+    import threading
+    from django.core import signing
+    from django.core.cache import cache
+    data = _body(request)
+    stale = 'انتهت المعاينة أو تغيرت بيانات المستلمين؛ أعد المعاينة قبل الإرسال.'
+    try:
+        payload = signing.loads(str(data.get('token') or ''), salt='whatsapp-preview', max_age=1800)
+        if payload['user'] != auth.user.pk:
+            raise ValueError('wrong user')
+        day = datetime.date.fromisoformat(payload['date'])
+        selected = {int(pk) for pk in (data.get('recipients') or [])}
+        candidates = {int(p['id']): p for p in payload['people']}
+        if not selected or not selected.issubset(candidates):
+            return _err('اختر مستلمين من قائمة المعاينة.')
+        circle = Circle.objects.filter(pk=payload['circle']).first() if payload['circle'] else None
+        if payload['circle'] and not circle:
+            raise ValueError('circle gone')
+        records = Attendance.objects.filter(
+            date=day, status='absent', student_id__in=selected, student__circle__isnull=False,
+            student__withdrawn_at__isnull=True, student__parked_at__isnull=True, student__waiting_since__isnull=True,
+        ).select_related('student', 'student__circle').prefetch_related('student__extra_phones')
+        current = {r.student_id: r.student for r in records}
+        if set(current) != selected or any(
+                not candidates[pk]['can_send'] or current[pk].phones() != candidates[pk]['phones']
+                or current[pk].phone_entries() != candidates[pk]['entries']
+                or current[pk].name != candidates[pk]['name']
+                or current[pk].circle_id != candidates[pk]['circle_id'] for pk in selected):
+            raise ValueError('recipients changed')
+    except (signing.BadSignature, ValueError, TypeError, KeyError, OverflowError):
+        return _err(stale, status=409)
+    if not views._WHATSAPP_SEND_LOCK.acquire(blocking=False):
+        return _err('هناك عملية إرسال جارية؛ انتظر حتى تنتهي.', status=409)
+    key = 'wa-preview-used:' + payload['nonce']
+    try:
+        if not cache.add(key, 'used', timeout=1800):
+            views._WHATSAPP_SEND_LOCK.release()
+            return _err('سبق تأكيد هذه المعاينة؛ أنشئ معاينة جديدة.', status=409)
+        threading.Thread(target=views._queue_whatsapp_absent_messages,
+                         args=(day, circle, payload['message'], sorted(selected),
+                               {str(pk): candidates[pk] for pk in selected}),
+                         daemon=True).start()
+    except Exception:
+        cache.delete(key)
+        views._WHATSAPP_SEND_LOCK.release()
+        raise
+    views._log_admin_action(shim_request(auth, 'POST'),
+                            f'📤 تأكيد رسائل غياب واتساب (تطبيق): {len(selected)} مستلم')
+    return _ok(queued=len(selected), note='بدأ الإرسال في الخلفية؛ سيصل تقرير النتيجة إلى تلغرام.')
+
+
+# ══════════════════════════════════════════════════════════════
+#  نقل البيانات: استيراد Excel الكامل وتصدير/استيراد SQLite (المطوّر)
+# ══════════════════════════════════════════════════════════════
+
+@route('POST', 'developer/import/excel/', 'developer.tools',
+       'استيراد نسخة Excel كاملة (الصادرة عن النظام) بوضع دمج أو استبدال',
+       body={'type': 'object', 'required': ['excel_file'], 'properties': {
+           'excel_file': {'type': 'string', 'format': 'binary', 'description': 'ملف .xlsx'},
+           'mode': {'type': 'string', 'enum': ['merge', 'replace'], 'description': 'merge (افتراضي) | replace'}}},
+       tag='المطوّر', content='multipart/form-data',
+       doc='ذرّي: عند أي خطأ يُتراجع عن كل التغييرات. `replace` يستبدل البيانات بالكامل — اطلب تأكيداً من المستخدم أولاً.')
+def developer_import_excel(request, auth):
+    upload = request.FILES.get('excel_file')
+    if not upload:
+        return _err('اختر ملف Excel أولاً (الحقل: excel_file).')
+    if upload.size > 64 * 1024 * 1024:
+        return _err('حجم الملف أكبر من 64 ميغابايت.')
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(upload, read_only=True, data_only=True)
+    except Exception as exc:                          # noqa: BLE001
+        return _err(f'تعذّر قراءة ملف Excel: {exc}')
+    from .excel_import import import_workbook
+    mode = 'replace' if str(request.POST.get('mode') or '') == 'replace' else 'merge'
+    label = 'استبدال كامل' if mode == 'replace' else 'دمج'
+    try:
+        with transaction.atomic():
+            results = import_workbook(wb, mode=mode)
+    except Exception as exc:                          # noqa: BLE001
+        views._log_admin_action(shim_request(auth, 'POST'), f'❌ فشل استيراد Excel ({label}) (تطبيق): {exc}')
+        return _err(f'فشل الاستيراد — تم التراجع عن كل التغييرات: {exc}')
+    cache_utils.invalidate_all()
+    total = sum(c for _, c in results)
+    views._log_admin_action(shim_request(auth, 'POST'), f'📥 استيراد Excel ({label}) (تطبيق): أُضيف {total} سجل')
+    return _ok(mode=mode, results=[{'label': n, 'count': c} for n, c in results], total=total)
+
+
+@route('GET', 'developer/sqlite/export/', 'developer.tools',
+       'تنزيل نسخة SQLite كاملة من كل البيانات (ملف .sqlite3)', tag='المطوّر',
+       doc='ملف ثنائي مع `Content-Disposition`؛ أعداد السجلات في الترويسة `X-Row-Counts` (JSON).')
+def developer_sqlite_export(request, auth):
+    return call_view(views.developer_sqlite_export, auth, method='GET')
+
+
+@route('POST', 'developer/sqlite/import/', 'developer.tools',
+       'استيراد ملف SQLite باستبدال الجداول الموجودة فيه (ذرّياً)',
+       body={'type': 'object', 'required': ['sqlite_file'], 'properties': {
+           'sqlite_file': {'type': 'string', 'format': 'binary', 'description': 'ملف .sqlite3 (حتى 64 ميغابايت)'},
+           'force': {'type': 'boolean', 'description': 'تأكيد صريح بعد تحذير الحذف بالتبعية'}}},
+       tag='المطوّر', content='multipart/form-data',
+       doc='إن كان في الاستيراد حذف بالتبعية لجداول غير موجودة في الملف يُرجع **409** مع `needs_confirm: true` '
+           'و`collateral`؛ اعرضها على المستخدم ثم أعد الطلب مع `force=1`. الجداول غير الموجودة في الملف تُترك كما هي.')
+def developer_sqlite_import(request, auth):
+    from . import sqlite_transfer
+    import os
+    upload = request.FILES.get('sqlite_file')
+    if not upload:
+        return _err('اختر ملف SQLite أولاً (الحقل: sqlite_file).')
+    if upload.size > 64 * 1024 * 1024:
+        return _err('حجم الملف أكبر من 64 ميغابايت.')
+    path = sqlite_transfer.temp_backup_path('sqlite3')
+    try:
+        with open(path, 'wb') as fh:
+            for chunk in upload.chunks():
+                fh.write(chunk)
+        force = str(request.POST.get('force') or '').lower() in ('1', 'true', 'on')
+        try:
+            counts = sqlite_transfer.import_from_file(path, force=force)
+        except ValueError as exc:
+            message = str(exc)
+            if message.startswith('تحذير'):
+                collateral = sqlite_transfer.cascade_impact(set(sqlite_transfer._file_tables(path)))
+                return JsonResponse({'ok': False, 'error': message, 'needs_confirm': True,
+                                     'collateral': _safe(collateral)}, status=409)
+            return _err(message)
+        except Exception as exc:                      # noqa: BLE001 — يُتراجع تلقائياً داخل import_from_file
+            views._log_admin_action(shim_request(auth, 'POST'), f'❌ فشل استيراد SQLite (تطبيق): {exc}')
+            return _err(f'فشل الاستيراد — تم التراجع عن كل التغييرات: {exc}')
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+    cache_utils.invalidate_all()
+    total = sum(counts.values())
+    views._log_admin_action(shim_request(auth, 'POST'), f'🗄 استيراد SQLite (تطبيق): {total} سجل')
+    return _ok(results=counts, total=total)
+
+
+
+# ══════════════════════════════════════════════════════════════
+#  التصدير (ملفات: CSV / PDF) — نفس تقارير الموقع ونفس نطاق الصلاحية
+# ══════════════════════════════════════════════════════════════
+
+@route('GET', 'exports/attendance.csv', 'circles.read', 'تصدير حضور يوم (CSV) لكل الحلقات أو حلقة',
+       params=[{'name': 'date', 'in': 'query'}, {'name': 'circle', 'in': 'query', 'description': 'رقم الحلقة'}],
+       tag='التصدير')
+def export_attendance(request, auth):
+    return call_view(views.export_attendance_csv, auth, query=request.GET.dict(), method='GET')
+
+
+@route('GET', 'exports/course-attendance.csv', 'courses.read', 'تصدير حضور دورة (CSV)',
+       params=[{'name': 'course', 'in': 'query', 'required': True, 'description': 'رقم الدورة'}], tag='التصدير')
+def export_course_attendance(request, auth):
+    if _own_course(auth, _int(request.GET.get('course'))) is None:
+        return _err('الدورة غير موجودة أو ليست من دوراتك.', status=404)
+    return call_view(views.export_course_attendance_csv, auth, query=request.GET.dict(), method='GET')
+
+
+@route('GET', 'exports/stats.pdf', 'stats.read', 'تقرير الإحصائيات (PDF) بنفس فلاتر صفحة الإحصائيات',
+       params=[{'name': 'from', 'in': 'query'}, {'name': 'to', 'in': 'query'}, {'name': 'scope', 'in': 'query'}],
+       tag='التصدير')
+def export_stats(request, auth):
+    return call_view(views.export_stats_pdf, auth, query=request.GET.dict(), method='GET')
+
+
 # ══════════════════════════════════════════════════════════════
 #  الموجّه
 # ══════════════════════════════════════════════════════════════
@@ -973,6 +1628,6 @@ def openapi_paths():
         if path_params or query:
             op['parameters'] = path_params + query
         if r['body'] is not None:
-            op['requestBody'] = {'required': True, 'content': {'application/json': {'schema': r['body']}}}
+            op['requestBody'] = {'required': True, 'content': {r.get('content', 'application/json'): {'schema': r['body']}}}
         out.setdefault(full, {})[r['method'].lower()] = op
     return out

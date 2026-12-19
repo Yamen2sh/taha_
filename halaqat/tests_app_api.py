@@ -103,6 +103,8 @@ class CapabilityMatrixTests(ApiCase):
     """كل مسار × كل دور: المحظور 403 دائماً، والمسموح لا يعطي 401/403/405 ولا خطأ خادم."""
 
     SKIP_ALLOWED = ('developer/migrate/', 'developer/cache/refresh/', 'developer/ai/', 'developer/backup/')
+    # مسارات يحجب فيها النطاقُ الأستاذَ (403 مشروع) عن معرّف ليس له، قبل التحقق من وجوده
+    SCOPE_403 = ('teachers/<int:teacher_id>/profile/',)
 
     def url(self, pattern):
         return re.sub(r'<(?:\w+:)?\w+>', '999999', pattern)
@@ -119,7 +121,9 @@ class CapabilityMatrixTests(ApiCase):
                     continue
                 resp = self.call(who, r['method'], self.url(r['path']), {})
                 with self.subTest(route=r['path'], role=who):
-                    if allowed:
+                    if allowed and resp.status_code == 403 and r['path'] in self.SCOPE_403 and role in P.SCOPED_ROLES:
+                        self.assertIn('ملفه فقط', resp.json()['error'])
+                    elif allowed:
                         self.assertNotIn(resp.status_code, (401, 403, 405), resp.content[:200])
                         self.assertLess(resp.status_code, 500, resp.content[:300])
                     else:
@@ -364,3 +368,358 @@ class DocsTests(ApiCase):
         self.assertIn('أستاذ (يضيف السبر)', op['description'])
         self.assertNotIn('أستاذ،', op['description'].split('الأدوار:')[1].replace('أستاذ (يضيف', ''))   # الأستاذ العادي غير مذكور
         self.assertEqual(paths['/api/app/v1/auth/login/']['post']['security'], [])
+
+
+class CoursesAndTeachersApiTests(ApiCase):
+    def make_course(self, teachers, students):
+        r = self.call('admin', 'POST', 'courses/create/', {'name': 'دورة التلاوة', 'teachers': teachers, 'students': students})
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()['course']['id']
+
+    def test_course_visibility_and_attendance_by_role(self):
+        from .models import CourseAttendance
+        u = self.u
+        cid = self.make_course([u['c1'].teacher_id], [u['s1'].id, u['s2'].id])
+        ids = lambda who: [c['id'] for c in self.call(who, 'GET', 'courses/').json()['courses']]
+        self.assertEqual(ids('teacher'), [cid])                         # أستاذ الدورة يراها
+        self.assertEqual(ids('teacher_sabr'), [])                       # أستاذ آخر لا يراها
+        self.assertEqual(ids('admin'), [cid])
+        self.assertEqual(self.call('teacher', 'GET', f'courses/{cid}/').status_code, 200)
+        self.assertEqual(self.call('teacher_sabr', 'GET', f'courses/{cid}/').status_code, 404)
+        day = timezone.localdate().isoformat()
+        save = lambda who: self.call(who, 'POST', f'courses/{cid}/attendance/',
+                                     {'date': day, 'entity_id': u['s1'].id, 'status': 'present'})
+        self.assertEqual(save('teacher').status_code, 200)
+        self.assertEqual(CourseAttendance.objects.get().status, 'present')
+        self.assertEqual(save('teacher_sabr').status_code, 404)
+        self.assertEqual(save('viewer').status_code, 403)
+        detail = self.call('teacher', 'GET', f'courses/{cid}/', {'date': day}).json()
+        self.assertEqual(detail['counts']['present'], 1)
+        self.assertEqual({s['id'] for s in detail['students']}, {u['s1'].id, u['s2'].id})
+
+    def test_course_update_keeps_unsent_fields_and_delete(self):
+        u = self.u
+        cid = self.make_course([u['c1'].teacher_id], [u['s1'].id])
+        self.assertEqual(self.call('admin', 'POST', f'courses/{cid}/update/', {'description': 'وصف جديد'}).status_code, 200)
+        from .models import Course
+        c = Course.objects.get(pk=cid)
+        self.assertEqual((c.description, c.teachers.count(), c.students.count()), ('وصف جديد', 1, 1))
+        self.assertEqual(self.call('teacher', 'POST', f'courses/{cid}/delete/').status_code, 403)
+        self.assertEqual(self.call('admin', 'POST', f'courses/{cid}/delete/').status_code, 200)
+        self.assertFalse(Course.objects.exists())
+
+    def test_general_teacher_attendance_admin_only(self):
+        from .models import TeacherDailyAttendance
+        free = Teacher.objects.create(name='أستاذ حر')
+        day = timezone.localdate().isoformat()
+        listing = self.call('admin', 'GET', 'teachers/daily/', {'date': day}).json()['teachers']
+        self.assertIn(free.id, [t['id'] for t in listing])
+        self.assertNotIn(self.u['c1'].teacher_id, [t['id'] for t in listing])         # المرتبط بحلقة يُتفقَّد من حلقته
+        ok = self.call('admin', 'POST', 'teachers/daily/save/', {'date': day, 'entity_id': free.id, 'status': 'present'})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(TeacherDailyAttendance.objects.get().status, 'present')
+        self.assertEqual(self.call('teacher', 'POST', 'teachers/daily/save/',
+                                   {'date': day, 'entity_id': free.id, 'status': 'present'}).status_code, 403)
+
+    def test_teacher_profile_scope(self):
+        from .models import TeacherAttendance
+        u = self.u
+        TeacherAttendance.objects.create(teacher=u['c1'].teacher, circle=u['c1'], date=timezone.localdate(), status='late')
+        own = self.call('teacher', 'GET', f'teachers/{u["c1"].teacher_id}/profile/')
+        self.assertEqual(own.status_code, 200, own.content)
+        self.assertEqual(own.json()['stats']['late'], 1)
+        self.assertEqual(self.call('teacher', 'GET', f'teachers/{u["c2"].teacher_id}/profile/').status_code, 403)
+        self.assertEqual(self.call('admin', 'GET', f'teachers/{u["c2"].teacher_id}/profile/').status_code, 200)
+
+
+class AccountsApiTests(ApiCase):
+    def test_developer_creates_links_and_unlinks_teacher_accounts(self):
+        free = Teacher.objects.create(name='أستاذ جديد')
+        opts = self.call('dev', 'GET', 'accounts/teachers/options/').json()
+        self.assertIn(free.id, [t['id'] for t in opts['teachers_without']])
+        weak = self.call('dev', 'POST', 'accounts/teachers/create/', {'teacher_id': free.id, 'username': 'newt', 'password': '123'})
+        self.assertEqual(weak.status_code, 400)                               # كلمة المرور تخضع لمدققات Django
+        ok = self.call('dev', 'POST', 'accounts/teachers/create/',
+                       {'teacher_id': free.id, 'username': 'newt', 'password': 'Zx9!kLm2pQ', 'can_add_sabr': True})
+        self.assertEqual(ok.status_code, 200, ok.content)
+        acc_id = ok.json()['account']['id']
+        login = self.client.post(BASE + 'auth/login/', json.dumps({'username': 'newt', 'password': 'Zx9!kLm2pQ'}),
+                                 content_type='application/json').json()
+        self.assertEqual(login['user']['role'], P.ROLE_TEACHER_SABR)
+        dup = self.call('dev', 'POST', 'accounts/teachers/create/',
+                        {'teacher_id': Teacher.objects.create(name='آخر').id, 'username': 'newt', 'password': 'Zx9!kLm2pQ'})
+        self.assertEqual(dup.status_code, 409)
+        self.assertEqual(self.call('dev', 'POST', f'accounts/teachers/{acc_id}/unlink/').status_code, 200)
+        relogin = self.client.post(BASE + 'auth/login/', json.dumps({'username': 'newt', 'password': 'Zx9!kLm2pQ'}),
+                                   content_type='application/json')
+        self.assertEqual(relogin.status_code, 403)                            # غير مربوط ⇒ لا وصول
+        user_id = User.objects.get(username='newt').id
+        link = self.call('dev', 'POST', 'accounts/teachers/link/', {'user_id': user_id, 'teacher_id': free.id})
+        self.assertEqual(link.status_code, 200, link.content)
+        self.assertEqual(self.call('dev', 'POST', 'accounts/teachers/link/',
+                                   {'user_id': self.u['dev'].id, 'teacher_id': free.id}).status_code, 400)
+
+    def test_non_developers_cannot_create_teacher_accounts(self):
+        for who in ('admin', 'teacher', 'viewer'):
+            for path in ('accounts/teachers/create/', 'accounts/teachers/link/', 'accounts/teachers/options/'):
+                method = 'GET' if path.endswith('options/') else 'POST'
+                self.assertEqual(self.call(who, method, path, {}).status_code, 403, (who, path))
+
+    def test_viewer_accounts_managed_by_admins(self):
+        bad = self.call('admin', 'POST', 'accounts/viewers/create/', {'username': 'v1', 'password': '123'})
+        self.assertEqual(bad.status_code, 400)
+        ok = self.call('admin', 'POST', 'accounts/viewers/create/', {'username': 'v1', 'password': 'Zx9!kLm2pQ'})
+        self.assertEqual(ok.status_code, 200, ok.content)
+        vid = ok.json()['viewer']['id']
+        self.assertIn('v1', [v['username'] for v in self.call('admin', 'GET', 'accounts/viewers/').json()['viewers']])
+        login = self.client.post(BASE + 'auth/login/', json.dumps({'username': 'v1', 'password': 'Zx9!kLm2pQ'}),
+                                 content_type='application/json').json()
+        self.assertEqual(login['user']['role'], P.ROLE_VIEWER)
+        self.assertEqual(self.call('teacher', 'POST', f'accounts/viewers/{vid}/delete/').status_code, 403)
+        self.assertEqual(self.call('admin', 'POST', f'accounts/viewers/{vid}/delete/').status_code, 200)
+        self.assertFalse(User.objects.filter(username='v1').exists())
+        # لا يُحذف بهذا المسار حساب غير مشاهد
+        self.assertEqual(self.call('admin', 'POST', f'accounts/viewers/{self.u["teacher"].id}/delete/').status_code, 404)
+
+
+class WhatsAppApiTests(ApiCase):
+    INVITE = 'https://chat.whatsapp.com/AbCdEfGhIjKlMnOpQrStUv'
+
+    def setUp(self):
+        super().setUp()
+        from .whatsapp_utils import wa_number
+        Circle.objects.filter(pk=self.u['c1'].pk).update(whatsapp_group_invite=self.INVITE)
+        Student.objects.filter(pk=self.u['s1'].pk).update(phone='0942123456')
+        self.in_group = wa_number('0942123456')
+        self.third = Student.objects.create(name='ثالث', circle=self.u['c1'], phone='0955555555')
+        self.nophone = Student.objects.create(name='بلا رقم', circle=self.u['c1'])
+
+    def fake_waha(self, participants, join_status=200, part_status=200):
+        class R:
+            def __init__(s, status, payload):
+                s.status_code, s._p = status, payload
+            def raise_for_status(s):
+                import requests
+                if s.status_code >= 400:
+                    e = requests.HTTPError(); e.response = s; raise e
+            def json(s): return s._p
+
+        def get(url, **kw):
+            gid = '120363000000000001@g.us'
+            if 'join-info' in url:
+                return R(join_status, {'id': gid})
+            if url.rstrip('/').endswith('/groups'):                  # الطلب الواحد لكل المجموعات
+                return R(part_status, {gid: {'id': gid, 'size': len(participants), 'subject': 'حلقة',
+                                             'participants': participants}})
+            return R(part_status, participants)
+        return mock.patch('halaqat.whatsapp_groups.requests.get', side_effect=get)
+
+    def waha_settings(self):
+        from django.test import override_settings
+        return override_settings(WAHA_RENDER_URL='https://waha.example', WAHA_API_KEY='k', WAHA_SESSION='default')
+
+    def test_membership_states(self):
+        parts = [{'id': 'x@lid', 'pn': self.in_group + '@c.us', 'role': 'participant'}]
+        with self.waha_settings(), self.fake_waha(parts):
+            chk = self.call('admin', 'POST', 'whatsapp/groups/check/', {'circle_id': self.u['c1'].id}).json()
+        self.assertEqual(chk['results'], [{'group': 'حلقة ح١', 'ok': True, 'complete': True, 'members_known': 1}])
+        rows = {r['student']['name']: r['circle_group']
+                for r in self.call('admin', 'GET', 'whatsapp/groups/status/', {'circle_id': self.u['c1'].id}).json()['rows']}
+        self.assertEqual(rows, {'طالب١': 'joined', 'ثالث': 'missing', 'بلا رقم': 'no_phone'})
+
+    def test_modern_waha_phone_number_format_is_recognised(self):
+        """WAHA الحديث: id=@lid و phoneNumber=@s.whatsapp.net — كان يُعدّ «غير معروف» خطأً."""
+        parts = [{'id': '1@lid', 'phoneNumber': self.in_group + '@s.whatsapp.net', 'admin': None}]
+        with self.waha_settings(), self.fake_waha(parts):
+            chk = self.call('admin', 'POST', 'whatsapp/groups/check/', {'circle_id': self.u['c1'].id}).json()
+        self.assertEqual(chk['results'][0]['complete'], True)
+        rows = {r['student']['name']: r['circle_group']
+                for r in self.call('admin', 'GET', 'whatsapp/groups/status/', {'circle_id': self.u['c1'].id}).json()['rows']}
+        self.assertEqual(rows['طالب١'], 'joined')
+        self.assertEqual(rows['ثالث'], 'missing')
+
+    def test_unresolvable_members_make_result_unknown_not_missing(self):
+        parts = [{'id': 'a@lid', 'role': 'participant'}]                   # عضو بلا رقم معروف
+        with self.waha_settings(), self.fake_waha(parts):
+            chk = self.call('admin', 'POST', 'whatsapp/groups/check/', {'circle_id': self.u['c1'].id}).json()
+        self.assertIs(chk['results'][0]['complete'], False)
+        rows = {r['student']['name']: r['circle_group']
+                for r in self.call('admin', 'GET', 'whatsapp/groups/status/', {'circle_id': self.u['c1'].id}).json()['rows']}
+        self.assertEqual(rows['طالب١'], 'unknown')                         # لا نجزم بالغياب
+
+    def test_failure_reasons_are_explicit(self):
+        with self.waha_settings(), self.fake_waha([], join_status=404):
+            r = self.call('admin', 'POST', 'whatsapp/groups/check/', {'circle_id': self.u['c1'].id}).json()
+        self.assertFalse(r['results'][0]['ok'])
+        self.assertIn('WAHA_SESSION', r['results'][0]['error'])
+        r = self.call('admin', 'POST', 'whatsapp/groups/check/', {'circle_id': self.u['c1'].id}).json()   # بلا إعداد
+        self.assertIn('غير مهيأة', r['results'][0]['error'])
+        no_link = self.call('admin', 'POST', 'whatsapp/groups/check/', {'circle_id': self.u['c2'].id})
+        self.assertEqual(no_link.status_code, 400)
+
+    def test_general_invite_validation_and_permissions(self):
+        self.assertEqual(self.call('admin', 'POST', 'whatsapp/groups/general/', {'general_invite': 'http://evil.example/x'}).status_code, 400)
+        ok = self.call('admin', 'POST', 'whatsapp/groups/general/', {'general_invite': self.INVITE})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(self.call('admin', 'GET', 'whatsapp/groups/').json()['general_invite'], self.INVITE)
+        for who in ('teacher', 'teacher_sabr', 'viewer'):
+            self.assertEqual(self.call(who, 'GET', 'whatsapp/groups/').status_code, 403)
+
+
+class ExportsApiTests(ApiCase):
+    def test_attendance_csv_is_scoped_to_the_role(self):
+        u = self.u
+        for s in (u['s1'], u['s2']):
+            Attendance.objects.create(student=s, date=timezone.localdate(), status='present')
+        text = lambda who: self.call(who, 'GET', 'exports/attendance.csv').content.decode('utf-8-sig')
+        t = self.call('teacher', 'GET', 'exports/attendance.csv')
+        self.assertEqual(t.status_code, 200)
+        self.assertIn('text/csv', t['Content-Type'])
+        self.assertIn('Content-Disposition', t['Access-Control-Expose-Headers'])
+        self.assertIn('طالب١', text('teacher'))
+        self.assertNotIn('طالب٢', text('teacher'))
+        self.assertIn('طالب٢', text('admin'))
+        self.assertEqual(self.call('viewer', 'GET', 'exports/attendance.csv').status_code, 403)
+
+    def test_stats_pdf_and_course_csv(self):
+        pdf = self.call('admin', 'GET', 'exports/stats.pdf')
+        self.assertEqual(pdf.status_code, 200, pdf.content[:200])
+        self.assertTrue(pdf.content.startswith(b'%PDF'))
+        self.assertEqual(self.call('admin', 'GET', 'exports/course-attendance.csv', {'course': 999999}).status_code, 404)
+
+
+class StudentPhonesApiTests(ApiCase):
+    """أرقام الطالب بمعاينة ثم تأكيد (نفس قواعد صفحة الموقع)."""
+
+    def setUp(self):
+        super().setUp()
+        Student.objects.filter(pk=self.u['s1'].pk).update(phone='0942123456', phone_label='الأب')
+        self.sid = self.u['s1'].pk
+
+    def preview(self, who, data, sid=None):
+        return self.call(who, 'POST', f'students/{sid or self.sid}/phones/preview/', data)
+
+    def test_list_requires_contacts_capability_and_scope(self):
+        r = self.call('admin', 'GET', f'students/{self.sid}/phones/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()['phones'][0]['key'], 'primary')
+        self.assertEqual(self.call('viewer', 'GET', f'students/{self.sid}/phones/').status_code, 403)
+        self.assertEqual(self.call('teacher', 'GET', f'students/{self.u["s2"].pk}/phones/').status_code, 403)
+
+    def test_add_extra_phone_needs_confirm_then_saves(self):
+        r = self.preview('admin', {'action': 'add', 'number': '0955111222', 'label': 'الأم'})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Student.objects.get(pk=self.sid).extra_phones.count(), 0)     # المعاينة لا تحفظ
+        token = r.json()['token']
+        done = self.call('admin', 'POST', f'students/{self.sid}/phones/confirm/', {'token': token})
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual([p['label'] for p in done.json()['phones']], ['الأب', 'الأم'])
+        again = self.call('admin', 'POST', f'students/{self.sid}/phones/confirm/', {'token': token})
+        self.assertEqual(again.status_code, 409)                                        # لا إعادة تأكيد
+
+    def test_duplicate_and_invalid_numbers_rejected_at_preview(self):
+        self.assertEqual(self.preview('admin', {'action': 'add', 'number': '0942123456'}).status_code, 400)
+        self.assertEqual(self.preview('admin', {'action': 'add', 'number': 'abc'}).status_code, 400)
+        self.assertEqual(self.preview('admin', {'action': 'nope'}).status_code, 400)
+        self.assertEqual(self.preview('admin', {'action': 'move', 'key': 'primary', 'priority': 'x'}).status_code, 400)
+
+    def test_change_between_preview_and_confirm_is_conflict(self):
+        token = self.preview('admin', {'action': 'delete', 'key': 'primary'}).json()['token']
+        Student.objects.filter(pk=self.sid).update(phone='0999000111')
+        r = self.call('admin', 'POST', f'students/{self.sid}/phones/confirm/', {'token': token})
+        self.assertEqual(r.status_code, 409)
+
+    def test_token_is_bound_to_user_and_student(self):
+        token = self.preview('admin', {'action': 'delete', 'key': 'primary'}).json()['token']
+        r = self.call('dev', 'POST', f'students/{self.sid}/phones/confirm/', {'token': token})
+        self.assertEqual(r.status_code, 400)
+        other = self.call('admin', 'POST', f'students/{self.u["s2"].pk}/phones/confirm/', {'token': token})
+        self.assertEqual(other.status_code, 400)
+
+    def test_teacher_edits_own_students_only(self):
+        ok = self.preview('teacher', {'action': 'edit', 'key': 'primary', 'number': '0942999888', 'label': 'الجد'})
+        self.assertEqual(ok.status_code, 200, ok.content)
+        self.assertEqual(self.preview('teacher', {'action': 'add', 'number': '0955111222'},
+                                      sid=self.u['s2'].pk).status_code, 403)
+        self.assertEqual(self.preview('viewer', {'action': 'add', 'number': '0955111222'}).status_code, 403)
+
+
+class WhatsAppAbsentApiTests(ApiCase):
+    def setUp(self):
+        super().setUp()
+        Student.objects.filter(pk=self.u['s1'].pk).update(phone='0942123456')
+        self.day = timezone.localdate().isoformat()
+        Attendance.objects.create(student=self.u['s1'], date=timezone.localdate(), status='absent')
+
+    def test_preview_lists_absentees_and_sends_nothing(self):
+        with mock.patch('halaqat.views._queue_whatsapp_absent_messages') as send:
+            r = self.call('admin', 'POST', 'whatsapp/absent/preview/',
+                          {'date': self.day, 'message': 'غاب {student_name} في {date}'})
+            self.assertEqual(r.status_code, 200, r.content)
+            send.assert_not_called()
+        body = r.json()
+        self.assertEqual([p['id'] for p in body['people']], [self.u['s1'].pk])
+        self.assertTrue(body['people'][0]['can_send'])
+
+    def test_bad_placeholder_and_roles(self):
+        bad = self.call('admin', 'POST', 'whatsapp/absent/preview/', {'date': self.day, 'message': 'مرحبا {oops}'})
+        self.assertEqual(bad.status_code, 400)
+        for who in ('teacher', 'viewer'):
+            self.assertEqual(self.call(who, 'POST', 'whatsapp/absent/preview/',
+                                       {'date': self.day, 'message': 'x'}).status_code, 403)
+
+    def test_confirm_starts_send_once_and_rejects_replay(self):
+        token = self.call('admin', 'POST', 'whatsapp/absent/preview/',
+                          {'date': self.day, 'message': 'غاب {student_name}'}).json()['token']
+        payload = {'token': token, 'recipients': [self.u['s1'].pk]}
+        with mock.patch('halaqat.views._queue_whatsapp_absent_messages') as send, \
+                mock.patch('threading.Thread') as thread:
+            r = self.call('admin', 'POST', 'whatsapp/absent/confirm/', payload)
+            self.assertEqual(r.status_code, 200, r.content)
+            thread.assert_called_once()
+            views_lock = app_api.views._WHATSAPP_SEND_LOCK
+            if views_lock.locked():
+                views_lock.release()                      # الخيط الوهمي لا يحرّر القفل
+            again = self.call('admin', 'POST', 'whatsapp/absent/confirm/', payload)
+            self.assertEqual(again.status_code, 409)
+            if views_lock.locked():
+                views_lock.release()
+
+    def test_confirm_rejects_unknown_recipient_and_other_user_token(self):
+        token = self.call('admin', 'POST', 'whatsapp/absent/preview/',
+                          {'date': self.day, 'message': 'x'}).json()['token']
+        self.assertEqual(self.call('admin', 'POST', 'whatsapp/absent/confirm/',
+                                   {'token': token, 'recipients': [999999]}).status_code, 400)
+        self.assertEqual(self.call('dev', 'POST', 'whatsapp/absent/confirm/',
+                                   {'token': token, 'recipients': [self.u['s1'].pk]}).status_code, 409)
+
+
+class DataTransferApiTests(ApiCase):
+    def upload(self, who, path, field, content, **extra):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        kw = {'HTTP_AUTHORIZATION': 'Bearer ' + self.token(who)}
+        data = {field: SimpleUploadedFile('f.bin', content), **extra}
+        return self.client.post(BASE + path, data, **kw)
+
+    def test_only_developer_may_transfer_data(self):
+        for path, field in (('developer/import/excel/', 'excel_file'), ('developer/sqlite/import/', 'sqlite_file')):
+            self.assertEqual(self.upload('admin', path, field, b'x').status_code, 403, path)
+        self.assertEqual(self.call('admin', 'GET', 'developer/sqlite/export/').status_code, 403)
+
+    def test_missing_or_corrupt_files_are_400(self):
+        r = self.client.post(BASE + 'developer/import/excel/', {}, HTTP_AUTHORIZATION='Bearer ' + self.token('dev'))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.upload('dev', 'developer/import/excel/', 'excel_file', b'not xlsx').status_code, 400)
+        self.assertEqual(self.upload('dev', 'developer/sqlite/import/', 'sqlite_file', b'not sqlite').status_code, 400)
+
+    def test_sqlite_export_returns_file(self):
+        r = self.call('dev', 'GET', 'developer/sqlite/export/')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('attachment', r['Content-Disposition'])
+        self.assertTrue(b''.join(r.streaming_content if r.streaming else [r.content]).startswith(b'SQLite format 3'))
+
+    def test_phones_excel_import_requires_manage_and_file(self):
+        self.assertEqual(self.upload('teacher', 'students/phones/import/', 'file', b'x').status_code, 403)
+        r = self.client.post(BASE + 'students/phones/import/', {}, HTTP_AUTHORIZATION='Bearer ' + self.token('admin'))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.upload('admin', 'students/phones/import/', 'file', b'junk').status_code, 400)

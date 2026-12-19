@@ -433,11 +433,9 @@ def save_attendance(request, circle_id):
 #  الدورات والدروس الإضافية (فئة محددة من الطلاب، حضور مستقل)
 # ============================================================
 
-@login_required
-def courses_list(request):
-    courses = _own_courses(request.user, Course.objects.prefetch_related('teachers', 'students'))
-    today = timezone.localdate()
-
+def _course_cards(user, today):
+    """بطاقات الدورات (مشتركة بين الصفحة والواجهة البرمجية): عدد الطلاب ونسبة حضور اليوم وحالة التسجيل."""
+    courses = _own_courses(user, Course.objects.prefetch_related('teachers', 'students'))
     course_cards = []
     for course in courses:
         total_students = course.student_count
@@ -462,6 +460,13 @@ def courses_list(request):
             'today_rate': rate,
             'card_status': card_status,
         })
+    return courses, course_cards
+
+
+@login_required
+def courses_list(request):
+    today = timezone.localdate()
+    courses, course_cards = _course_cards(request.user, today)
 
     context = {
         'course_cards': course_cards,
@@ -1657,13 +1662,8 @@ def student_quick_stats(request, student_id):
     })
 
 
-@login_required
-def teacher_profile(request, teacher_id):
-    own = teacher_of(request.user)
-    if own is not None and own.id != teacher_id:
-        return HttpResponseForbidden('يطّلع الأستاذ على ملفه فقط.')
-    teacher = get_object_or_404(Teacher, pk=teacher_id)
-
+def _teacher_profile_data(teacher):
+    """سجل حضور الأستاذ من كل المصادر (حلقات ودورات وتفقد عام) + إحصاءاته والحضور الشهري."""
     circle_records = list(TeacherAttendance.objects.filter(teacher=teacher).select_related('circle'))
     course_records = list(CourseTeacherAttendance.objects.filter(teacher=teacher).select_related('course'))
     general_records = list(TeacherDailyAttendance.objects.filter(teacher=teacher))
@@ -1686,9 +1686,6 @@ def teacher_profile(request, teacher_id):
         'total': len(combined),
     }
 
-    paginator = Paginator(combined, 30)
-    page_obj = paginator.get_page(request.GET.get('page'))
-
     # الحضور الشهري من كل المصادر. أيام الدوام: أيام تسجيل طلاب حلقاته/دوراته، وأيام التفقد العام
     recs = ([(('c', r.circle_id), r.date, r.status) for r in circle_records]
             + [(('k', r.course_id), r.date, r.status) for r in course_records]
@@ -1705,6 +1702,20 @@ def teacher_profile(request, teacher_id):
         for d in TeacherDailyAttendance.objects.values_list('date', flat=True).distinct():
             expected.add((('g', 0), d))
     monthly, monthly_total = _monthly_attendance(recs, expected)
+
+    return {'combined': combined, 'stats': stats, 'monthly': monthly, 'monthly_total': monthly_total}
+
+
+@login_required
+def teacher_profile(request, teacher_id):
+    own = teacher_of(request.user)
+    if own is not None and own.id != teacher_id:
+        return HttpResponseForbidden('يطّلع الأستاذ على ملفه فقط.')
+    teacher = get_object_or_404(Teacher, pk=teacher_id)
+    data = _teacher_profile_data(teacher)
+    monthly, monthly_total, stats = data['monthly'], data['monthly_total'], data['stats']
+    paginator = Paginator(data['combined'], 30)
+    page_obj = paginator.get_page(request.GET.get('page'))
 
     context = {
         'monthly': monthly, 'monthly_total': monthly_total,

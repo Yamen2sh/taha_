@@ -11,7 +11,7 @@ from django.views.decorators.http import require_POST
 
 from .models import Circle, WhatsAppGroupSettings
 from .roles import admin_account_required
-from .whatsapp_groups import GroupLookupError, fetch_group, membership, validate_invite_link
+from .whatsapp_groups import GroupLookupError, fetch_groups, membership, validate_invite_link
 
 
 def _key(invite):
@@ -81,13 +81,13 @@ def group_refresh(request):
     errors = incomplete = 0
     for invite in invites:
         caches['memory'].delete(_key(invite))
-        try:
-            data = fetch_group(invite)
-        except GroupLookupError:
+    # طلب `/groups` واحد لكل الروابط بدل طلب لكل مجموعة
+    for invite, outcome in (fetch_groups(sorted(invites)) if invites else {}).items():
+        if isinstance(outcome, GroupLookupError):
             errors += 1
         else:
-            caches['memory'].set(_key(invite), data, 300)
-            incomplete += not data.get('complete', False)
+            caches['memory'].set(_key(invite), outcome, 300)
+            incomplete += not outcome.get('complete', False)
     if errors:
         messages.warning(request, f'تعذّر فحص {errors} مجموعة؛ تظهر حالتها غير معروفة.')
     elif incomplete:
