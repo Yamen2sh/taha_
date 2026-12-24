@@ -723,3 +723,25 @@ class DataTransferApiTests(ApiCase):
         r = self.client.post(BASE + 'students/phones/import/', {}, HTTP_AUTHORIZATION='Bearer ' + self.token('admin'))
         self.assertEqual(r.status_code, 400)
         self.assertEqual(self.upload('admin', 'students/phones/import/', 'file', b'junk').status_code, 400)
+
+
+class AssistantExtrasApiTests(ApiCase):
+    """كتالوج الكيانات وقائمة الأسئلة الفاشلة للتطبيق."""
+
+    def test_entities_catalog_is_for_assistant_users_only(self):
+        r = self.call('admin', 'GET', 'assistant/entities/')
+        self.assertEqual(r.status_code, 200)
+        catalog = r.json()['catalog']
+        keys = {e['key'] for e in catalog['entities']}
+        self.assertTrue({'students', 'attendance', 'recitations', 'course_attendance'} <= keys)
+        self.assertIn('this_month', {p['key'] for p in catalog['periods']})
+        for who in ('teacher', 'viewer'):
+            self.assertEqual(self.call(who, 'GET', 'assistant/entities/').status_code, 403, who)
+
+    def test_failed_questions_listing(self):
+        from .models import AssistantQuery
+        AssistantQuery.objects.create(user='x', question='سؤال لم يُجَب', spec='', via='ai', rows=0, ok=False, error='خارج النطاق')
+        r = self.call('admin', 'GET', 'assistant/failures/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([row['question'] for row in r.json()['rows']], ['سؤال لم يُجَب'])
+        self.assertEqual(self.call('teacher', 'GET', 'assistant/failures/').status_code, 403)

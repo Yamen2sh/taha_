@@ -1,6 +1,6 @@
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
-from . import api_docs, app_api, group_views, teacher_api, views
+from . import api_docs, app_api, broadcast, group_views, teacher_api, views
 from .auth_views import LoginView
 
 urlpatterns = [
@@ -93,6 +93,8 @@ urlpatterns = [
 
     # ── أرقام الطلاب: جهات اتصال + استيراد/تصدير Excel ──
     path('admin-panel/phones/', views.phones_page, name='phones_page'),
+    path('admin-panel/whatsapp/group/', broadcast.preview, name='whatsapp_group_preview'),
+    path('admin-panel/whatsapp/group/send/', broadcast.confirm, name='whatsapp_group_confirm'),
     path('admin-panel/phones/groups/', group_views.group_settings, name='whatsapp_group_settings'),
     path('admin-panel/phones/groups/refresh/', group_views.group_refresh, name='whatsapp_group_refresh'),
     path('admin-panel/phones/export/<str:fmt>/', views.phones_export, name='phones_export'),
@@ -111,6 +113,7 @@ urlpatterns = [
     path('stats/assistant/ask/', views.stats_assistant_ask, name='stats_assistant_ask'),
     path('stats/assistant/run/', views.stats_assistant_run, name='stats_assistant_run'),
     path('stats/assistant/export/<str:fmt>/', views.stats_assistant_export, name='stats_assistant_export'),
+    path('stats/assistant/failures/', views.stats_assistant_failures, name='stats_assistant_failures'),
 
     path('recitation/', views.recitation_page, name='recitation_page'),
     path('recitation/student/<int:student_id>/', views.recitation_student_info, name='recitation_student_info'),

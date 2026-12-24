@@ -7,7 +7,8 @@
 
 <div class="page-header">
   <h2>🤖 المساعد الإحصائي</h2>
-  <div class="desc">اسأل عن الحضور والسبر والتسميع بجملة عادية، فيبني لك جدولاً يمكن تصديره Excel أو PDF.</div>
+  <div class="desc">اسأل عن أي معلومة في النظام بجملة عادية (الحضور، التسميع، السبر، الدورات، الأعمار، الانضمام…) فيبني لك جدولاً أو رقماً أو رسماً أو شرحاً نصياً، ويمكن تصدير الجدول Excel أو PDF.</div>
+  <div class="ai-links"><a class="qs-btn" href="{% url 'stats_assistant_failures' %}">📋 أسئلة لم يُجَب عنها</a></div>
 </div>
 
 {% if not ai_enabled %}
@@ -26,14 +27,21 @@
   <div class="ai-examples">
     {% for ex in examples %}<button type="button" class="ai-chip" data-q="{{ ex }}"{% if not ai_enabled %} disabled{% endif %}>{{ ex }}</button>{% endfor %}
   </div>
-  <div class="ai-privacy">🔒 يُرسَل نص سؤالك وأسماء الحلقات فقط إلى الذكاء الاصطناعي — لا قوائم طلاب ولا بيانات حضور. الحساب كله يتم داخل نظامك.</div>
+  <div class="ai-privacy">🔒 يُرسَل نص سؤالك وأسماء الحلقات فقط إلى الذكاء الاصطناعي. وإن طلبتَ شرحاً بالكلام فتُرسَل الأرقام المجمّعة فقط بأسماء مستعارة («طالب 1») وتُستعاد الأسماء عندك. الحساب كله يتم داخل نظامك.</div>
 </div>
 
 <div id="ai-error" class="ai-error" hidden></div>
 
+<div id="ai-clarify" class="panel ai-clarify" hidden>
+  <b>🤔 أحتاج توضيحاً بسيطاً</b>
+  <div id="ai-clarify-q"></div>
+  <div id="ai-clarify-opts" class="ai-examples"></div>
+</div>
+
 <div id="ai-work" hidden>
   <div class="panel" id="ai-understood-box" hidden>
     <div class="ai-understood"><b>🧭 كيف فهمتُ سؤالك</b><div id="ai-understood"></div></div>
+    <div id="ai-assume" class="ai-assume" hidden></div>
     <div id="ai-warnings"></div>
   </div>
 
@@ -78,7 +86,10 @@
         <button type="button" class="btn-secondary" id="ai-pdf">📄 PDF</button>
       </div>
     </div>
-    <div class="table-scroll"><table class="admin-table ai-table" id="ai-table"></table></div>
+    <div id="ai-answer" class="ai-answer" hidden></div>
+    <div id="ai-number" class="ai-numbers" hidden></div>
+    <div id="ai-chart" class="ai-chart" hidden></div>
+    <div class="table-scroll" id="ai-table-wrap"><table class="admin-table ai-table" id="ai-table"></table></div>
     <div id="ai-notes" class="ai-notes"></div>
   </div>
 </div>
@@ -94,6 +105,6 @@
      data-ask="{% url 'stats_assistant_ask' %}" data-run="{% url 'stats_assistant_run' %}"
      data-xlsx="{% url 'stats_assistant_export' 'xlsx' %}" data-pdf="{% url 'stats_assistant_export' 'pdf' %}"
      data-ai="{% if ai_enabled %}1{% else %}0{% endif %}"></div>
-<script src="{% static 'halaqat/js/stats_assistant.js' %}?v=1"></script>
+<script src="{% static 'halaqat/js/stats_assistant.js' %}?v=2"></script>
 
 {% endblock %}

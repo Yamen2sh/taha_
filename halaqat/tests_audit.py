@@ -249,7 +249,7 @@ class TeacherAllowListTests(Base):
     def test_closed_pages(self):
         for name, args in (('teachers_list', []), ('teacher_profile', [self.t2.id]), ('phones_page', []),
                            ('phones_export', ['xlsx']), ('phones_template', []), ('swagger_ui', []),
-                           ('openapi_schema', []), ('admin_panel', []), ('stats_assistant', []),
+                           ('openapi_schema', []), ('admin_panel', []), ('stats_assistant', []), ('stats_assistant_failures', []),
                            ('developer_page', []), ('send_all_data_telegram', []), ('sort_students', [])):
             self.assertEqual(self.client.get(reverse(name, args=args)).status_code, 403, name)
         self.assertIn(self.client.get('/admin/').status_code, (403, 404))

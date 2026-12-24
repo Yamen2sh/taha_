@@ -22,6 +22,8 @@
   let filters = [];            // فلاتر الحقول: [{field, op, value}] — حقولها وعملياتها من META.fields (مصدرها ai_fields.py)
   let metricOrder = [];        // ترتيب الأعمدة كما جاء في المواصفة (لتبقى كما هي عند التعديل)
   let tbl = {result: null, rows: [], col: -1, dir: 1};
+  let lastQuestion = '';       // آخر سؤال أُرسل (يُبنى عليه سؤال التوضيح)
+  const PALETTE = ['#2e7d5b', '#c9892b', '#4a7fb5', '#b5523b', '#7a5aa6', '#3a9ca6', '#8c8c3a', '#a05a7a', '#7a7a7a'];
 
   /* ───────── الاتصال بالخادم ───────── */
   async function post(url, body) {
@@ -238,21 +240,113 @@
     drawTable();
   });
 
-  function showResult(data) {
-    currentSpec = data.spec;
-    fillForm(data.spec);
-    const res = data.result;
-    tbl = {result: res, rows: res.rows.slice(), col: -1, dir: 1};
-    $('ai-work').hidden = false;
-    $('ai-understood-box').hidden = false;
-    $('ai-understood').textContent = res.understood;
-    $('ai-warnings').innerHTML = (data.warnings || []).map(w => `<div class="ai-warn">⚠️ ${esc(w)}</div>`).join('');
-    $('ai-title').textContent = res.title;
-    $('ai-meta').textContent = `${res.row_count} صفاً${res.truncated ? ' (المعروض أول ' + res.rows.length + ')' : ''} · الفترة ${res.period[0]} ← ${res.period[1]}`;
-    $('ai-notes').innerHTML = (res.notes || []).map(n => `<div>• ${esc(n)}</div>`).join('');
-    $('ai-result').hidden = false;
-    drawTable();
+  /* الرسم: عمود الاسم = أول عمود نصي، والقيمة = أول عمود رقمي */
+  function chartCols(res) {
+    const li = res.columns.findIndex(c => c.kind === 'text');
+    const vi = res.columns.findIndex(c => c.kind !== 'text');
+    return li >= 0 && vi >= 0 ? {li, vi} : null;
   }
+  const round1 = n => Math.round(n * 10) / 10;
+
+  function drawChart(res, view) {
+    const {li, vi} = chartCols(res);
+    const unit = res.columns[vi].kind === 'pct' ? '%' : '';
+    let pts = res.rows.map(r => ({l: String(r[li] == null ? '—' : r[li]), v: Number(r[vi]) || 0}));
+    const box = $('ai-chart');
+    if (view === 'bar') {
+      pts = pts.slice(0, 40);
+      const max = Math.max(...pts.map(p => p.v), 1);
+      box.innerHTML = '<div class="ai-bars">' + pts.map(p => `<div class="ai-bar-row"><span class="ai-bar-l" title="${esc(p.l)}">${esc(p.l)}</span><span class="ai-bar-track"><span class="ai-bar-fill" style="width:${(p.v > 0 ? Math.max(p.v / max * 100, 2) : 0).toFixed(1)}%"></span></span><span class="ai-bar-v">${esc(round1(p.v))}${unit}</span></div>`).join('') + '</div>';
+    } else if (view === 'line') {
+      const W = 640, H = 220, L = 40, R = 12, T = 14, B = 30;
+      const max = Math.max(...pts.map(p => p.v), 1);
+      const x = i => L + (pts.length < 2 ? (W - L - R) / 2 : i * (W - L - R) / (pts.length - 1));
+      const y = v => H - B - v / max * (H - T - B);
+      const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+      const dots = pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.5"><title>${esc(p.l)}: ${esc(round1(p.v))}${unit}</title></circle>`).join('');
+      box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="ai-line" dir="ltr" role="img" aria-label="${esc(res.title)}">
+        <line x1="${L}" y1="${H - B}" x2="${W - R}" y2="${H - B}" class="ax"/><line x1="${L}" y1="${T}" x2="${L}" y2="${H - B}" class="ax"/>
+        <text x="${L - 5}" y="${T + 4}" text-anchor="end" class="tx">${esc(round1(max))}${unit}</text><text x="${L - 5}" y="${H - B}" text-anchor="end" class="tx">0</text>
+        <text x="${L}" y="${H - 9}" class="tx">${esc(pts[0].l)}</text><text x="${W - R}" y="${H - 9}" text-anchor="end" class="tx">${esc(pts[pts.length - 1].l)}</text>
+        <path d="${path}" class="ln"/>${dots}</svg>`;
+    } else {                                                   // pie
+      pts = pts.filter(p => p.v > 0);
+      const top = pts.slice(0, 8), rest = pts.slice(8).reduce((a, p) => a + p.v, 0);
+      if (rest > 0) top.push({l: 'أخرى', v: rest});
+      const total = top.reduce((a, p) => a + p.v, 0) || 1;
+      const C = 90, Rr = 80;
+      let ang = -Math.PI / 2;
+      const arcs = top.length === 1
+        ? `<circle cx="${C}" cy="${C}" r="${Rr}" fill="${PALETTE[0]}"/>`
+        : top.map((p, i) => {
+          const a1 = ang + p.v / total * 2 * Math.PI;
+          const d = `M${C},${C} L${(C + Rr * Math.cos(ang)).toFixed(2)},${(C + Rr * Math.sin(ang)).toFixed(2)} A${Rr},${Rr} 0 ${a1 - ang > Math.PI ? 1 : 0} 1 ${(C + Rr * Math.cos(a1)).toFixed(2)},${(C + Rr * Math.sin(a1)).toFixed(2)} Z`;
+          ang = a1;
+          return `<path d="${d}" fill="${PALETTE[i % PALETTE.length]}"><title>${esc(p.l)}: ${esc(round1(p.v))}${unit}</title></path>`;
+        }).join('');
+      const legend = top.map((p, i) => `<div class="ai-leg"><i style="background:${PALETTE[i % PALETTE.length]}"></i><span>${esc(p.l)}</span><b>${esc(round1(p.v))}${unit} · ${Math.round(p.v / total * 100)}%</b></div>`).join('');
+      box.innerHTML = `<div class="ai-pie"><svg viewBox="0 0 180 180" width="180" height="180" role="img" aria-label="${esc(res.title)}">${arcs}</svg><div class="ai-legend">${legend}</div></div>`;
+    }
+  }
+
+  function drawNumbers(res) {
+    const row = res.rows[0] || [];
+    $('ai-number').innerHTML = res.columns.map((c, i) => {
+      const v = row[i];
+      return `<div class="ai-big"><b>${esc(v == null ? '—' : v)}${c.kind === 'pct' && v != null ? '%' : ''}</b><span>${esc(c.label)}</span></div>`;
+    }).join('');
+  }
+
+  function showResult(data) {
+    const res = data.result;
+    const isText = res.view === 'text';
+    const isQuery = !!(data.spec && data.spec.mode === 'query');
+    currentSpec = data.spec || null;
+    if (data.spec && !isQuery) fillForm(data.spec);
+    tbl = {result: res, rows: res.rows.slice(), col: -1, dir: 1};
+    $('ai-clarify').hidden = true;
+    $('ai-work').hidden = false;
+    $('ai-edit').hidden = isQuery || isText;               // التعديل اليدوي لإحصائيات الحضور فقط
+    $('ai-understood-box').hidden = isText;
+    $('ai-understood').textContent = res.understood || '';
+    $('ai-warnings').innerHTML = (data.warnings || []).map(w => `<div class="ai-warn">⚠️ ${esc(w)}</div>`).join('');
+    $('ai-assume').hidden = !data.assumptions;
+    $('ai-assume').textContent = data.assumptions ? '💡 افتراضي: ' + data.assumptions : '';
+    $('ai-title').textContent = res.title;
+    const per = res.period && (res.period[0] || res.period[1]) ? ` · الفترة ${res.period[0] || 'البداية'} ← ${res.period[1] || 'اليوم'}` : ' · كل الفترة';
+    $('ai-meta').textContent = isText ? '' : `${res.row_count} صفاً${res.truncated ? ' (المعروض أول ' + res.rows.length + ')' : ''}${per}`;
+    $('ai-notes').innerHTML = (res.notes || []).map(n => `<div>• ${esc(n)}</div>`).join('');
+    $('ai-answer').hidden = !res.answer_text;
+    $('ai-answer').innerHTML = res.answer_text ? esc(res.answer_text).replace(/\n/g, '<br>') : '';
+    const view = res.view || 'table';
+    const numberView = view === 'number' && res.rows.length === 1;
+    const chartOk = ['bar', 'line', 'pie'].includes(view) && res.rows.length > 0 && !!chartCols(res);
+    $('ai-number').hidden = !numberView;
+    if (numberView) drawNumbers(res);
+    $('ai-chart').hidden = !chartOk;
+    if (chartOk) drawChart(res, view);
+    $('ai-table-wrap').hidden = isText || numberView;
+    $('ai-xlsx').hidden = $('ai-pdf').hidden = !currentSpec || isText;
+    $('ai-result').hidden = false;
+    if (!isText && !numberView) drawTable();
+  }
+
+  function showClarify(c) {
+    $('ai-work').hidden = true;
+    $('ai-clarify-q').textContent = c.question;
+    $('ai-clarify-opts').innerHTML = (c.options || []).map((o, i) => `<button type="button" class="ai-chip" data-i="${i}">${esc(o)}</button>`).join('');
+    $('ai-clarify').hidden = false;
+    $('ai-clarify')._options = c.options || [];
+    $('ai-clarify').scrollIntoView({behavior: 'smooth', block: 'start'});
+  }
+  $('ai-clarify-opts').addEventListener('click', e => {
+    const b = e.target.closest('.ai-chip');
+    if (!b) return;
+    const opt = $('ai-clarify')._options[+b.dataset.i];
+    const q = `${lastQuestion} — ${opt}`.slice(0, 500);
+    $('ai-q').value = q;
+    ask(q);
+  });
 
   function showError(msg) {
     const box = $('ai-error');
@@ -278,6 +372,7 @@
     runSpec(spec);                                          // بلا استدعاء للذكاء الاصطناعي (مجاني وفوري)
   });
   function remember(question, spec) {
+    if (!spec) return;                                       // الجواب النصي بلا مواصفة لا يُحفظ في السجل
     const json = JSON.stringify(spec);
     if (HISTORY[0] && HISTORY[0].spec === json && HISTORY[0].question === question) return;     // لا نكرّر نفس الإدخال
     const d = new Date(), p = n => String(n).padStart(2, '0');
@@ -308,6 +403,8 @@
     question = (question || '').trim();
     if (!question) { toast('⚠️ اكتب سؤالك أولاً', 'warn'); return; }
     clearError();
+    $('ai-clarify').hidden = true;
+    lastQuestion = question;
     const btn = $('ai-go');
     setBtnLoading(btn, true);
     try {
@@ -318,9 +415,10 @@
         if (['no_key', 'rate', 'not_found', 'network', 'timeout', 'auth', 'api'].includes(data.code)) openManual();
         return;
       }
+      if (data.kind === 'clarify') { showClarify(data.clarify); return; }
       showResult(data);
       remember(question, data.spec);
-      $('ai-understood-box').scrollIntoView({behavior: 'smooth', block: 'start'});
+      $('ai-result').scrollIntoView({behavior: 'smooth', block: 'start'});
     } catch (e) {
       showError('تعذّر الاتصال بالخادم');
     } finally {
@@ -329,8 +427,9 @@
   }
 
   function openManual() {
-    if (!currentSpec) fillForm(defaultSpec());
+    if (!currentSpec || currentSpec.mode === 'query') fillForm(defaultSpec());
     $('ai-work').hidden = false;
+    $('ai-edit').hidden = false;
     $('ai-edit').open = true;
     $('ai-edit').scrollIntoView({behavior: 'smooth', block: 'start'});
   }

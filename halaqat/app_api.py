@@ -814,20 +814,40 @@ def course_create(request, auth):
 #  المساعد الإحصائي (الإداريون)
 # ══════════════════════════════════════════════════════════════
 
-@route('POST', 'assistant/ask/', 'assistant.use', 'سؤال بالعربية ⇒ جدول إحصائي',
+@route('POST', 'assistant/ask/', 'assistant.use', 'سؤال بالعربية ⇒ جدول أو رقم أو رسم أو جواب نصي (أو سؤال توضيح)',
        body={'type': 'object', 'required': ['question'], 'properties': {'question': {'type': 'string'}}},
-       tag='المساعد الإحصائي')
+       tag='المساعد الإحصائي',
+       doc='أنواع الرد: (1) نتيجة: `result` فيها `columns` و`rows` و`summary` و`view` (table | number | bar | line | pie) '
+           'و`answer_text` اختياري (شرح نصي)، مع `spec` (للتصدير وإعادة التشغيل) و`warnings` و`assumptions` اختيارياً. '
+           '`spec.mode = query` ⇒ استعلام عام على أي كيان (`assistant/entities/`)، وغيره ⇒ إحصائيات الحضور. '
+           '(2) `kind = text` ⇒ جواب مباشر في `result.answer_text` بلا `spec`. '
+           '(3) `kind = clarify` ⇒ `clarify.question` و`clarify.options`؛ اعرض الخيارات وأعد السؤال مع الخيار المختار. '
+           '(4) `ok = false` مع `code` (unsupported | invalid | rate | no_key | …).')
 def assistant_ask(request, auth):
     return call_view(views.stats_assistant_ask, auth, _body(request))
 
 
-@route('POST', 'assistant/run/', 'assistant.use', 'تنفيذ مواصفة جاهزة (البناء اليدوي)',
-       body={'type': 'object', 'required': ['spec'], 'description': 'spec: مواصفة المساعد (subject, group_by, metrics, filters, …) نصاً JSON أو كائناً'},
+@route('POST', 'assistant/run/', 'assistant.use', 'تنفيذ مواصفة جاهزة (البناء اليدوي أو إعادة تشغيل من السجلّ) بلا ذكاء اصطناعي',
+       body={'type': 'object', 'required': ['spec'], 'description': 'spec: مواصفة المساعد — إحصائيات الحضور (subject, group_by, metrics, filters, …) أو استعلام عام (`mode: query`, `entity`, …)؛ نصاً JSON أو كائناً'},
        tag='المساعد الإحصائي')
 def assistant_run(request, auth):
     data = _body(request)
     spec = data.get('spec')
     return call_view(views.stats_assistant_run, auth, {'spec': spec if isinstance(spec, str) else json.dumps(spec or {})})
+
+
+@route('GET', 'assistant/entities/', 'assistant.use', 'كتالوج الكيانات والحقول والفترات التي يفهمها المساعد',
+       tag='المساعد الإحصائي',
+       doc='لكل كيان: حقوله وأنواعها والعمليات المسموحة والقيم المتاحة؛ مع مفاتيح الفترات (`period`) وتجميعات التاريخ والدوال.')
+def assistant_entities(request, auth):
+    from . import ai_entities
+    return JsonResponse({'ok': True, 'catalog': ai_entities.ui_catalog()}, json_dumps_params={'ensure_ascii': False})
+
+
+@route('GET', 'assistant/failures/', 'assistant.use', 'الأسئلة التي لم يُجِب عنها المساعد (آخر 90 يوماً) مرتّبة بالتكرار',
+       tag='المساعد الإحصائي')
+def assistant_failures(request, auth):
+    return _ok(rows=views.assistant_failure_rows())
 
 
 @route('GET', 'assistant/meta/', 'assistant.use', 'حقول الفلاتر والعمليات والمقاييس المتاحة للبناء اليدوي',

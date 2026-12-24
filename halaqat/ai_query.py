@@ -27,7 +27,7 @@ import math
 import re
 import time
 
-from . import ai_fields
+from . import ai_entities, ai_fields, ai_periods
 
 logger = logging.getLogger('halaqat.assistant')
 
@@ -61,9 +61,11 @@ MAX_CONDITIONS = 5
 EXAMPLES = [
     'من هم الطلاب الأكثر غياباً هذا الشهر؟',
     'رتّب الحلقات حسب نسبة الحضور في آخر 3 أشهر',
-    'من غاب أكثر من 3 مرات في الشهر الماضي؟',
-    'كم آية سمّع كل طالب هذا الشهر؟',
-    'نسبة حضور الأساتذة شهرياً',
+    'كم طالباً في كل حلقة؟ (رسم بياني)',
+    'ما أكثر أيام الأسبوع غياباً؟',
+    'وزّع تقديرات التسميع هذا الشهر',
+    'كم طالباً انضم كل شهر هذا العام؟',
+    'قارن حضور الأساتذة بحضور طلابهم واشرح لي النتيجة',
 ]
 
 
@@ -146,8 +148,11 @@ def _int_or_none(v, lo, hi):
     return n if lo <= n <= hi else None
 
 
-def validate_spec(raw, circles, today):
-    """ينظّف مواصفة خام (من النموذج أو من نموذج التعديل). يعيد (spec، تحذيرات)."""
+def validate_spec(raw, circles, today, errors=None):
+    """
+    ينظّف مواصفة خام (من النموذج أو من نموذج التعديل). يعيد (spec، تحذيرات).
+    `errors` (اختياري): قائمة تُملأ بما غيّر معنى السؤال (حلقة/حقل غير موجود) ليُعاد للنموذج فيصلحه.
+    """
     warns = []
     raw = raw if isinstance(raw, dict) else {}
 
@@ -176,6 +181,10 @@ def validate_spec(raw, circles, today):
         metrics.insert(0, 'people')
 
     d_from, d_to = _iso(raw.get('date_from')), _iso(raw.get('date_to'))
+    if not (d_from or d_to) and _s('period'):          # فترة مسمّاة يحسبها الخادم لا النموذج
+        rng = ai_periods.resolve_period(_s('period'), today)
+        if rng:
+            d_from, d_to = rng
     if d_to and d_to > today:
         d_to = today
     if d_from and d_from > today:
@@ -187,6 +196,8 @@ def validate_spec(raw, circles, today):
     if subject == 'students':
         circle_ids, w = resolve_circles(raw.get('circles') or [], circles)
         warns += w
+        if errors is not None:
+            errors += w
     elif raw.get('circles'):
         warns.append('فلتر الحلقة غير مدعوم للأساتذة فتم تجاهله')
 
@@ -198,6 +209,8 @@ def validate_spec(raw, circles, today):
 
     filters, w = ai_fields.validate_filters(raw.get('filters'), subject)
     warns += w
+    if errors is not None:
+        errors += w
 
     conditions = []
     for c in raw.get('conditions') if isinstance(raw.get('conditions'), (list, tuple)) else []:
@@ -227,6 +240,7 @@ def validate_spec(raw, circles, today):
 
     limit = _int_or_none(raw.get('limit'), 1, MAX_LIMIT) or DEFAULT_LIMIT
     title = str(raw.get('title') or '').strip()[:80]
+    view = _s('view') if _s('view') in ('table', 'bar', 'line', 'pie') else 'table'
 
     return {
         'subject': subject, 'group_by': group_by, 'metrics': metrics,
@@ -237,7 +251,7 @@ def validate_spec(raw, circles, today):
         'age_min': age_min, 'age_max': age_max,
         'monthly_columns': bool(raw.get('monthly_columns')) and group_by == 'person',
         'conditions': conditions, 'filters': filters, 'sort_by': sort_by, 'sort_dir': sort_dir,
-        'limit': limit, 'title': title,
+        'limit': limit, 'title': title, 'view': view,
     }, warns
 
 
@@ -487,14 +501,15 @@ def run_spec(spec, source=None):
     # ── الأعمدة ──
     cols = []
     name_label = {'person': 'الطالب' if subject == 'students' else 'الأستاذ', 'circle': 'الحلقة', 'teacher': 'الأستاذ', 'month': 'الشهر'}[group_by]
-    cols.append({'key': 'name', 'label': name_label, 'kind': 'text'})
+    pii = ('student' if subject == 'students' else 'teacher') if group_by == 'person' else ('teacher' if group_by == 'teacher' else '')
+    cols.append({'key': 'name', 'label': name_label, 'kind': 'text', 'pii': pii})
     if group_by == 'person' and subject == 'students':
-        cols.append({'key': 'circle', 'label': 'الحلقة', 'kind': 'text'})
+        cols.append({'key': 'circle', 'label': 'الحلقة', 'kind': 'text', 'pii': ''})
     for m in spec['metrics']:
-        cols.append({'key': m, 'label': metric_label(m, subject), 'kind': METRICS[m][1]})
+        cols.append({'key': m, 'label': metric_label(m, subject), 'kind': METRICS[m][1], 'pii': ''})
     if spec['monthly_columns']:
         for col in month_cols:
-            cols.append({'key': 'm_' + col['key'], 'label': 'متوسط ' + col['label'], 'kind': 'pct'})
+            cols.append({'key': 'm_' + col['key'], 'label': 'متوسط ' + col['label'], 'kind': 'pct', 'pii': ''})
 
     def out_row(r):
         line = [r['name']]
@@ -526,7 +541,7 @@ def run_spec(spec, source=None):
         'columns': cols, 'rows': out_rows, 'summary': summary_row,
         'row_count': total_rows, 'truncated': total_rows > len(shown),
         'period': [p_start.isoformat(), p_end.isoformat()],
-        'notes': notes,
+        'notes': notes, 'view': spec.get('view', 'table'), 'mode': 'stats',
     }
 
 
@@ -565,6 +580,151 @@ def _summarize(rows, group_by, people, month_cols):
     return {'vals': vals, 'monthly': monthly}
 
 
+# ───────────────────────── أنواع الجواب والتوجيه ─────────────────────────
+
+def classify(raw):
+    """نوع ما أعاده النموذج: unsupported | clarify | text | query | stats (الأقدم بلا mode ⇒ stats)."""
+    if not isinstance(raw, dict):
+        return 'stats'
+    if raw.get('unsupported'):
+        return 'unsupported'
+    mode = raw.get('mode') if isinstance(raw.get('mode'), str) else ''
+    if mode == 'clarify' or (not mode and raw.get('clarify_question')):
+        return 'clarify'
+    if mode == 'text' or (not mode and raw.get('text') and not raw.get('metrics') and not raw.get('query')):
+        return 'text'
+    if mode == 'query' or (not mode and (isinstance(raw.get('query'), dict) or raw.get('entity'))):
+        return 'query'
+    return 'stats'
+
+
+def validate_any(raw, circles, today):
+    """
+    ينظّف مواصفة خام (من النموذج أو من سجلّ الأسئلة) أياً كان نوعها.
+    يعيد (spec | None، تحذيرات للعرض، أخطاء للتصحيح) — الأخطاء جزء من التحذيرات دائماً.
+    spec = None فقط حين يستحيل بناء استعلام (كيان غير موجود).
+    """
+    if classify(raw) == 'query':
+        spec, warns, errors = ai_entities.validate_query(raw, today)
+        return spec, warns + errors, errors
+    errors = []
+    spec, warns = validate_spec(raw, circles, today, errors=errors)
+    return spec, warns, errors
+
+
+def run_any(spec, source=None):
+    """ينفّذ مواصفة منظَّفة: query بالمحرّك العام، وغيرها بمحرّك الإحصائيات."""
+    if spec.get('mode') == 'query':
+        source = source or DjangoSource()
+        return ai_entities.run_query(spec, source.today())
+    return run_spec(spec, source)
+
+
+def repair_question(question, raw, errors):
+    """سؤال المحاولة الثانية: السؤال الأصلي + أخطاء المحاولة الأولى ليصلحها النموذج (محاولة واحدة)."""
+    try:
+        prev = json.dumps(raw, ensure_ascii=False)[:1500]
+    except (TypeError, ValueError):
+        prev = ''
+    return (f'{question}\n\n[تصحيح] محاولتك السابقة لم تُنفَّذ كما ينبغي لهذه الأخطاء:\n- '
+            + '\n- '.join(str(e) for e in errors[:6])
+            + (f'\nمحاولتك السابقة: {prev}' if prev else '')
+            + '\nأعد بناء الاستعلام مصحَّحاً، مستعملاً مفاتيح الحقول والكيانات حرفياً من الفهرس.')
+
+
+# ───────────────────────── صياغة الجواب النصي (أرقام مجمّعة فقط) ─────────────────────────
+
+NARRATE_TOOL = 'write_answer'
+NARRATE_ROWS = 40
+NARRATE_SYSTEM = """أنت محلل بيانات في نظام «مسجد طه» لحلقات القرآن. ستصلك نتيجة استعلام جاهزة (أرقام مجمّعة) مع سؤال المستخدم. اكتب جواباً عربياً موجزاً (من جملتين إلى ست جمل) عبر الأداة write_answer، مستنداً إلى الأرقام المرفقة وحدها:
+- ابدأ بالجواب المباشر عن السؤال، ثم أبرز المقارنات المفيدة (الأعلى والأدنى، الفروق، النسب).
+- لا تخترع أرقاماً ولا أسباباً غير موجودة في النتيجة؛ وإن كانت النتيجة فارغة فقل ذلك.
+- أسماء الأشخاص مستعارة (طالب 1، أستاذ 2…): اكتبها كما وردت تماماً دون تعديل.
+- نص عادي بلا عناوين ولا جداول."""
+
+
+def narrate_schema():
+    return {
+        'name': NARRATE_TOOL,
+        'description': 'يكتب الجواب النصي للمستخدم من النتيجة المرفقة.',
+        'input_schema': {'type': 'object',
+                         'properties': {'text': {'type': 'string', 'description': 'الجواب بالعربية'}},
+                         'required': ['text']},
+    }
+
+
+def can_narrate(result):
+    """لا نرسل للنموذج إلا نتائج مجمّعة، وبلا أعمدة نصية حرّة (أسباب فصل، أوصاف…)."""
+    return bool(result.get('aggregated', True)) and bool(result.get('rows')) and not any(
+        c.get('free') for c in result.get('columns') or [])
+
+
+_ALIAS_WORDS = {'student': 'طالب', 'teacher': 'أستاذ'}
+
+
+def narration_payload(question, result):
+    """
+    نص يُرسَل للنموذج لصياغة الجواب. أسماء الطلاب والأساتذة تُستعار («طالب 1») ويُعاد قاموس
+    الاستعارات لاستعادتها محلياً بعد الرد. يعيد (النص، {الاستعارة: الاسم الحقيقي}).
+    """
+    cols = result['columns']
+    reverse, forward = {}, {}
+    counters = {kind: 0 for kind in _ALIAS_WORDS}
+
+    def conv(col, value):
+        kind = col.get('pii')
+        if kind not in _ALIAS_WORDS or value in (None, ''):
+            return value
+        if (kind, value) not in forward:
+            counters[kind] += 1
+            forward[(kind, value)] = f'{_ALIAS_WORDS[kind]} {counters[kind]}'
+            reverse[forward[(kind, value)]] = value
+        return forward[(kind, value)]
+
+    def fmt(col, value):
+        if value is None:
+            return '—'
+        return f'{value}%' if col['kind'] == 'pct' else str(value)
+
+    shown = [[conv(c, v) for c, v in zip(cols, row)] for row in result['rows'][:NARRATE_ROWS]]
+    lines = [f'السؤال: {question}', f'العنوان: {result["title"]}', f'كيف فُهم السؤال: {result["understood"]}',
+             'الأعمدة: ' + ' | '.join(c['label'] for c in cols)]
+    lines += [' | '.join(fmt(c, v) for c, v in zip(cols, row)) for row in shown]
+    if result.get('summary'):
+        lines.append('الإجمالي: ' + ' | '.join(fmt(c, v) for c, v in zip(cols, result['summary'])))
+    lines.append(f'عدد الصفوف الكلي: {result["row_count"]} (المرسَل منها {len(shown)})')
+    lines += [f'ملاحظة: {n}' for n in result.get('notes') or []]
+    return '\n'.join(lines), reverse
+
+
+def restore_aliases(text, reverse):
+    """يعيد الأسماء الحقيقية مكان «طالب 1»/«أستاذ 2» (مع بقاء «ال» و«لل» قبلها)."""
+    def sub(match):
+        prefix, word, number = match.group(1) or '', match.group(2), match.group(3)
+        real = reverse.get(f'{word} {number}')
+        if real is None:
+            return match.group(0)
+        return f'{prefix}{word} {real}' if prefix else real
+    return re.sub(r'(لل|ال)?(طالب|أستاذ) (\d+)(?!\d)', sub, text)
+
+
+def narrate(question, result, api_key, model, base_url=None, http=None, timeout=30):
+    """
+    جواب نصي لنتيجة جاهزة. لا يرفع استثناءً أبداً: أي تعذّر ⇒ '' (يبقى الجدول سليماً).
+    """
+    if not can_narrate(result):
+        return ''
+    try:
+        payload, reverse = narration_payload(question, result)
+        raw = ask_llm(payload, datetime.date.today(), [], api_key, model, http=http, timeout=timeout,
+                      base_url=base_url, schema=narrate_schema(), system=NARRATE_SYSTEM)
+        text = str(raw.get('text') or '').strip()[:1500]
+        return restore_aliases(text, reverse) if text else ''
+    except Exception:                                    # noqa: BLE001 — الصياغة اختيارية
+        logger.warning('تعذّرت صياغة الجواب النصي', exc_info=True)
+        return ''
+
+
 # ───────────────────────── الاتصال بالنموذج ─────────────────────────
 
 API_URL = 'https://generativelanguage.googleapis.com/v1beta'   # الافتراضي: Gemini (بمفتاح واحد فقط)
@@ -577,49 +737,72 @@ GEMINI_FALLBACK_MODELS = ('gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6
 _MODEL_OVERRIDE = {}      # (العنوان، النموذج المطلوب) ← النموذج الذي نجح فعلاً بعد 404 (لعمر العملية)
 _NO_THINKING = set()      # نماذج رفضت إعداد التفكير فنتوقف عن إرساله لها
 TOOL_NAME = 'build_query'
+MODES = ('stats', 'query', 'text', 'clarify')
 
-DEFAULT_SYSTEM_PROMPT = """أنت مترجم أسئلة لنظام إحصائيات حضور حلقات القرآن في «مسجد طه». مهمتك الوحيدة: تحويل سؤال المستخدم إلى مواصفة استعلام منظّمة عبر الأداة build_query. لا تجب عن السؤال بنص، ولا تكتب SQL، ولا تخترع بيانات.
+DEFAULT_SYSTEM_PROMPT = """أنت مترجم أسئلة لنظام «مسجد طه» لإدارة حلقات القرآن (الطلاب، الأساتذة، الحضور، التسميع، السبر، الدورات). مهمتك الوحيدة: تحويل سؤال المستخدم إلى استدعاء واحد للأداة build_query. لا تجب بأرقام من عندك، ولا تكتب SQL، ولا تخترع بيانات؛ النظام هو من ينفّذ الاستعلام على قاعدة البيانات.
 
 تاريخ اليوم: {today} ({weekday}).
-الحلقات الموجودة (استخدم الأسماء حرفياً في الحقل circles): {circles}
+الحلقات الموجودة (استخدم الأسماء حرفياً): {circles}
 
-المقاييس (metrics):
+اختر mode:
+• stats — نسب الحضور وأعداد الحاضر/المتأخر/الغائب/بإذن وأيام الدوام، ومرات السبر والتسميع وعدد الآيات، لكل طالب أو أستاذ أو حلقة أو شهر. هو المحرّك المخصّص لصيغة النسبة.
+• query — أي سؤال آخر عن بيانات النظام: عدّ، توزيع، قوائم، مقارنات، سلاسل زمنية. مثل: حضور الدورات، حضور الأساتذة، تقديرات التسميع وأنواعه، أعمار الطلاب، المنضمّون والمفصولون وأسباب الفصل، عدد الطلاب في كل حلقة أو دورة، أكثر أيام الأسبوع غياباً… يُبنى من كيان (entity) + فلاتر + تجميع + دوال (راجع «كيانات الاستعلام» أدناه).
+• text — سؤال لا يحتاج بيانات (معنى مصطلح، طريقة حساب، كيف أستعمل الصفحة): أجب في text بعربية موجزة.
+• clarify — فقط إن كان الغموض يغيّر النتيجة جوهرياً ولا يوجد افتراض معقول: ضع سؤالاً واحداً قصيراً في clarify_question وخيارين إلى أربعة في clarify_options.
+• لا تستعمل unsupported=true إلا لطلبات تعديل/حذف/إرسال بيانات، أو أسئلة لا علاقة لها بالنظام إطلاقاً. لا ترفض لمجرد أن حقلاً غير موجود: نفّذ أقرب استعلام ممكن واكتب افتراضك في assumptions (جملة واحدة).
+
+قواعد عامة (لكل الأنواع):
+1) الفترات: استعمل period بأحد المفاتيح: today, yesterday, this_week, last_week, last_7_days, last_30_days, this_month, last_month, last_3_months, last_6_months, this_year, last_year, all. والخادم هو من يحسب التواريخ. استعمل date_from/date_to (YYYY-MM-DD) فقط لتاريخ محدد ذكره المستخدم بنفسه. وإن لم تُذكر فترة فاتركها فارغة (= كل الفترة).
+2) view: table (الافتراضي) أو number (رقم واحد) أو bar أو line (سلسلة زمنية) أو pie (حصص من كل). اختر الرسم حين يطلب المستخدم «رسماً» أو «مخططاً» أو «توزيعاً بيانياً».
+3) explain=true حين يطلب المستخدم شرحاً أو تحليلاً أو مقارنة أو استنتاجاً أو تلخيصاً بالكلام؛ فتُصاغ له إجابة نصية من الأرقام الناتجة. للقوائم والجداول البسيطة اتركها false.
+4) title: عنوان قصير بالعربية للنتيجة.
+
+mode=stats — المقاييس (metrics):
 - rate: نسبة الحضور % = (حاضر + متأخر) ÷ (أيام الدوام − بإذن)؛ غير المسجَّل يُحتسب غياباً.
 - present / late / absent / excused: عدد أيام الحاضر / المتأخر / الغائب / الغائب بإذن.
 - unrecorded: أيام لم يُسجَّل فيها حضور للفرد. sessions: أيام الدوام المتوقعة.
 - sabr: مرات السبر، recitations: مرات التسميع، ayahs: مجموع الآيات المُسمَّعة (للطلاب فقط).
-- people: عدد الطلاب/الأساتذة (يُستخدم فقط مع group_by = circle أو month).
-
+- people: عدد الطلاب/الأساتذة (مع group_by = circle أو month فقط).
 التجميع (group_by): person = صف لكل طالب/أستاذ، circle = صف لكل حلقة، teacher = صف لكل أستاذ حلقة (للطلاب)، month = صف لكل شهر.
+- «الأكثر غياباً» ⇒ sort_by=absent و sort_dir=desc؛ «الأقل حضوراً» ⇒ sort_by=rate و sort_dir=asc؛ «الأعلى حضوراً» ⇒ rate تنازلياً.
+- العتبات في conditions، مثل «غاب أكثر من 3 مرات» ⇒ [{{\"metric\":\"absent\",\"op\":\">\",\"value\":3}}].
+- «لكل حلقة» أو «رتّب الحلقات» ⇒ group_by=circle. «شهرياً» ⇒ group_by=month، أو monthly_columns=true لجدول طلاب بعمود لكل شهر.
+- الأساتذة أو الكادر ⇒ subject=teachers (الطلاب هو الافتراضي). طالب بعينه ⇒ name_contains. «أعلى N» ⇒ limit=N.
+- أي قيد على من هم الطلاب/الأساتذة (لا على أرقام الحضور) يُكتب في filters كعناصر {{field, op, value}} من الفهرس أدناه حرفياً (كلها يجب أن تتحقق). circles لاختيار الحلقات بالاسم، وage_min/age_max لمدى العمر. value نص دائماً (رقم \"12\" أو تاريخ \"2026-03-01\")، وتُترك فارغة مع empty وnot_empty وis_true وis_false.
 
-قواعد:
-1) إن لم تُذكر فترة فاترك date_from و date_to فارغين (= كل الفترة). وإن ذُكرت نسبياً (هذا الشهر، الشهر الماضي، آخر شهرين، هذا العام…) فاحسب التواريخ من تاريخ اليوم بصيغة YYYY-MM-DD.
-2) «الأكثر غياباً» ⇒ sort_by=absent و sort_dir=desc؛ «الأقل حضوراً» ⇒ sort_by=rate و sort_dir=asc؛ «الأعلى حضوراً» ⇒ rate تنازلياً.
-3) العتبات تُكتب في conditions، مثل «غاب أكثر من 3 مرات» ⇒ [{{"metric":"absent","op":">","value":3}}].
-4) «لكل حلقة» أو «رتّب الحلقات» ⇒ group_by=circle. «شهرياً» ⇒ group_by=month، أو monthly_columns=true إن طُلب جدول طلاب بعمود لكل شهر.
-5) الأساتذة أو الكادر ⇒ subject=teachers. الطلاب هو الافتراضي.
-6) إن سُئلت عن طالب محدد فاستخدم name_contains. وإن طُلب «أعلى N» فاضبط limit=N.
-7) إن كان السؤال خارج نطاق إحصائيات الحضور والسبر والتسميع، أو يطلب تعديل/حذف بيانات، فاستدعِ الأداة مع unsupported=true وسبب موجز بالعربية في reason.
-8) أي قيد على **من هم** الطلاب/الأساتذة (وليس على أرقام الحضور) يُكتب في filters كعناصر {{field, op, value}} باستخدام مفاتيح «فهرس الحقول» أدناه حرفياً، ويجوز الجمع بين عدة فلاتر (كلها يجب أن تتحقق). مثال: «الطلاب فوق 12 سنة بلا رقم هاتف» ⇒ [{{"field":"age","op":"gt","value":"12"}},{{"field":"has_phone","op":"is_false"}}]. استعمل circles لاختيار الحلقات بالاسم، وname_contains لجزء من اسم الطالب، وage_min/age_max لمدى العمر البسيط؛ وللبقية استعمل filters.
-9) القيمة value دائماً نص: رقم ("12")، أو تاريخ ("2026-03-01" واحسب التواريخ النسبية من تاريخ اليوم)، أو نص. اتركها فارغة مع empty وnot_empty وis_true وis_false. لا تخترع مفاتيح حقول غير الموجودة في الفهرس؛ وإن لم يوجد حقل يغطي القيد المطلوب فاذكر ذلك بـ unsupported=true.
-
-فهرس حقول الفلاتر (يتجدد تلقائياً مع أي معلومة جديدة تُضاف للطالب أو الحلقة أو الأستاذ):
-{fields}
+mode=query — داخل الحقل query:
+- entity: مفتاح كيان من «كيانات الاستعلام» (الافتراضي في كيانات الطلاب: النشطون فقط؛ ولتشمل المفصولين أو المنتظرين أضف فلتراً على student_state).
+- filters: [{{field, op, value}}] بمفاتيح حقول الكيان حرفياً. العمليات: contains, not_contains, eq, ne, gt, gte, lt, lte, empty, not_empty, is_true, is_false، وللتواريخ in_period (value = مفتاح فترة). قيم الاختيارات تُكتب بمفتاحها الإنجليزي أو باسمها العربي.
+- group_by: حتى بُعدين [{{field, bucket}}]؛ bucket للتواريخ فقط: day, week, month, year, weekday (يوم الأسبوع).
+- aggregations: [{{fn, field, label}}] — count (عدد السجلات)، count_distinct (عدد القيم المختلفة، كعدد الطلاب المميَّزين بـ student_name)، sum, avg, min, max (على حقل رقمي أو تاريخي). ضع label عربياً واضحاً.
+- بلا group_by وبلا aggregations ⇒ قائمة بأعمدة columns (حتى 8).
+- having: [{{target: تسمية دالة، op: > >= < <= ==، value}}] لشروط على النتائج المجمَّعة (مثل «3 مرات فأكثر»). sort: [{{by: تسمية دالة أو حقل تجميع، dir}}]. limit.
+- إن احتجت نسبة الحضور بالصيغة (بإذن لا يُحتسب) فاستعمل mode=stats لا query.
 
 أمثلة:
-- «من الأكثر غياباً هذا الشهر؟» ⇒ subject=students, group_by=person, metrics=[absent, rate], date_from=أول الشهر الحالي, date_to=اليوم, sort_by=absent, sort_dir=desc, limit=20
-- «رتّب الحلقات بنسبة الحضور» ⇒ group_by=circle, metrics=[rate, present, absent], sort_by=rate, sort_dir=desc
-- «نسبة حضور الأساتذة شهرياً» ⇒ subject=teachers, group_by=month, metrics=[rate, present, absent]
-- «الطلاب الذين لم يسمّعوا منذ شهر وأعمارهم بين 10 و14» ⇒ filters=[{{"field":"last_recited_on","op":"lt","value":"<قبل شهر من اليوم>"}}], age_min=10, age_max=14, metrics=[recitations, absent]
-- «ترتيب أساتذة الحلقات بنسبة حضور طلابهم» ⇒ subject=students, group_by=teacher, metrics=[rate, absent], sort_by=rate
-- «كم آية سمّع الطلاب في حلقة أبي هذا الشهر؟» ⇒ group_by=person, metrics=[recitations, ayahs], circles=[«حلقة أبي»], sort_by=ayahs, sort_dir=desc"""
+- «من الأكثر غياباً هذا الشهر؟» ⇒ mode=stats, subject=students, group_by=person, metrics=[absent, rate], period=this_month, sort_by=absent, sort_dir=desc, limit=20
+- «رتّب الحلقات بنسبة الحضور» ⇒ mode=stats, group_by=circle, metrics=[rate, present, absent], sort_by=rate, sort_dir=desc
+- «الطلاب الذين لم يسمّعوا منذ شهر وأعمارهم بين 10 و14» ⇒ mode=stats, filters=[last_recited_on lt <قبل شهر من اليوم>], age_min=10, age_max=14, metrics=[recitations, absent]
+- «كم طالباً في كل حلقة؟ رسم» ⇒ mode=query, view=bar, query: entity=students, group_by=[circle_name], aggregations=[count «عدد الطلاب»]
+- «ما أكثر أيام الأسبوع غياباً؟» ⇒ mode=query, view=bar, query: entity=attendance, filters=[status eq absent], group_by=[date weekday], aggregations=[count «عدد الغيابات»]
+- «وزّع تقديرات التسميع هذا الشهر» ⇒ mode=query, view=pie, period=this_month, query: entity=recitations, group_by=[grade], aggregations=[count]
+- «كم طالباً غاب هذا الأسبوع؟» ⇒ mode=query, view=number, period=this_week, query: entity=attendance, filters=[status eq absent], aggregations=[count_distinct student_name «عدد الطلاب»]
+- «من فُصل هذا العام ولماذا؟» ⇒ mode=query, query: entity=students, filters=[student_state eq withdrawn, withdrawn_at in_period this_year], columns=[student_name, circle_name, withdrawn_at, withdrawn_reason]
+- «كم طالباً انضم كل شهر هذا العام؟» ⇒ mode=query, view=line, period=this_year, query: entity=students, group_by=[joined_at month], aggregations=[count]
+- «قارن حضور الأساتذة بحضور طلابهم واشرح» ⇒ mode=stats, subject=students, group_by=teacher, metrics=[rate, absent], explain=true
+
+فهرس حقول الفلاتر لـ mode=stats (يتجدد تلقائياً مع أي معلومة جديدة تُضاف للطالب أو الحلقة أو الأستاذ):
+{fields}
+
+كيانات الاستعلام لـ mode=query وحقولها (تتجدد تلقائياً):
+{entities}"""
 
 # للتوافق مع الاستيرادات القديمة
 SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT
 
 # بصمة البرومت الافتراضي القديم الذي كان يُنسخ إلى قاعدة البيانات: إن بقي كما هو (لم يعدّله المطوّر)
 # نعدّه «غير مخصَّص» ونستعمل الافتراضي الحالي، فتصل التحسينات دون تدخّل.
-LEGACY_PROMPT_SHA1 = ('4ea27d665720aa141dae8666a63446ce9ce41c6a',)
+LEGACY_PROMPT_SHA1 = ('4ea27d665720aa141dae8666a63446ce9ce41c6a', '535288a93ac8e530564c1f89c23a1924604e6a82')
 
 
 def is_stock_prompt(text):
@@ -631,14 +814,53 @@ def is_stock_prompt(text):
 
 def build_tool_schema():
     metric_enum = list(METRICS)
+    query_schema = {
+        'type': 'object',
+        'description': 'للـ mode=query فقط: كيان + فلاتر + تجميع + دوال (راجع «كيانات الاستعلام»)',
+        'properties': {
+            'entity': {'type': 'string', 'enum': ai_entities.entity_keys()},
+            'filters': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                'field': {'type': 'string', 'description': 'مفتاح حقل من حقول الكيان'},
+                'op': {'type': 'string', 'description': 'contains|not_contains|eq|ne|gt|gte|lt|lte|empty|not_empty|is_true|is_false|in_period'},
+                'value': {'type': 'string', 'description': 'القيمة نصاً؛ فارغة مع empty وnot_empty وis_true وis_false؛ مفتاح فترة مع in_period'}},
+                'required': ['field', 'op']}},
+            'group_by': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                'field': {'type': 'string'},
+                'bucket': {'type': 'string', 'enum': list(ai_entities.BUCKETS), 'description': 'للتواريخ فقط'}},
+                'required': ['field']}},
+            'aggregations': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                'fn': {'type': 'string', 'enum': list(ai_entities.AGG_FNS)},
+                'field': {'type': 'string', 'description': 'مطلوب لكل الدوال عدا count'},
+                'label': {'type': 'string', 'description': 'عنوان عربي للعمود'}}, 'required': ['fn']}},
+            'columns': {'type': 'array', 'items': {'type': 'string'}, 'description': 'أعمدة القائمة (بلا تجميع)'},
+            'having': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                'target': {'type': 'string', 'description': 'تسمية إحدى الدوال'},
+                'op': {'type': 'string', 'enum': list(ai_entities.HAVING_OPS)},
+                'value': {'type': 'number'}}, 'required': ['target', 'op', 'value']}},
+            'sort': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                'by': {'type': 'string', 'description': 'تسمية دالة أو حقل تجميع أو عمود'},
+                'dir': {'type': 'string', 'enum': ['asc', 'desc']}}, 'required': ['by']}},
+            'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_LIMIT},
+        },
+        'required': ['entity'],
+    }
     return {
         'name': TOOL_NAME,
-        'description': 'يبني مواصفة استعلام إحصائي منظّمة من سؤال المستخدم.',
+        'description': 'يبني استعلاماً منظّماً من سؤال المستخدم: إحصائيات الحضور (stats) أو استعلاماً عاماً (query) أو جواباً نصياً (text) أو سؤال توضيح (clarify).',
         'input_schema': {
             'type': 'object',
             'properties': {
-                'unsupported': {'type': 'boolean', 'description': 'true إن كان السؤال خارج نطاق الإحصائيات المدعومة'},
+                'mode': {'type': 'string', 'enum': list(MODES), 'description': 'نوع الجواب'},
+                'unsupported': {'type': 'boolean', 'description': 'true فقط لطلبات التعديل/الحذف/الإرسال أو ما لا علاقة له بالنظام'},
                 'reason': {'type': 'string', 'description': 'سبب عدم الدعم (بالعربية)'},
+                'text': {'type': 'string', 'description': 'mode=text: الجواب المباشر بعربية موجزة'},
+                'clarify_question': {'type': 'string', 'description': 'mode=clarify: سؤال توضيح واحد قصير'},
+                'clarify_options': {'type': 'array', 'items': {'type': 'string'}, 'description': 'mode=clarify: خيارات الإجابة (2-4)'},
+                'assumptions': {'type': 'string', 'description': 'افتراض اضطررت إليه (جملة واحدة)'},
+                'explain': {'type': 'boolean', 'description': 'true إن طُلب شرح/تحليل/مقارنة/استنتاج بالكلام'},
+                'view': {'type': 'string', 'enum': list(ai_entities.VIEWS), 'description': 'طريقة العرض'},
+                'period': {'type': 'string', 'enum': list(ai_periods.PERIODS), 'description': 'فترة مسمّاة يحسبها الخادم'},
+                'query': query_schema,
                 'subject': {'type': 'string', 'enum': list(BOTH)},
                 'group_by': {'type': 'string', 'enum': list(GROUPS)},
                 'metrics': {'type': 'array', 'items': {'type': 'string', 'enum': metric_enum}},
@@ -649,7 +871,7 @@ def build_tool_schema():
                 'age_min': {'type': ['integer', 'null']},
                 'age_max': {'type': ['integer', 'null']},
                 'monthly_columns': {'type': 'boolean'},
-                'filters': {'type': 'array', 'description': 'فلاتر على حقول الطالب/الحلقة/الأستاذ (راجع فهرس الحقول)',
+                'filters': {'type': 'array', 'description': 'mode=stats: فلاتر على حقول الطالب/الحلقة/الأستاذ (راجع فهرس الحقول)',
                             'items': {'type': 'object',
                                       'properties': {'field': {'type': 'string', 'enum': ai_fields.field_keys()},
                                                      'op': {'type': 'string', 'enum': list(ai_fields.OPS)},
@@ -664,9 +886,9 @@ def build_tool_schema():
                 'sort_by': {'type': 'string', 'enum': metric_enum + ['name', 'month']},
                 'sort_dir': {'type': 'string', 'enum': ['asc', 'desc']},
                 'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_LIMIT},
-                'title': {'type': 'string', 'description': 'عنوان قصير للجدول بالعربية'},
+                'title': {'type': 'string', 'description': 'عنوان قصير للنتيجة بالعربية'},
             },
-            'required': ['subject', 'group_by', 'metrics'],
+            'required': ['mode'],
         },
     }
 
@@ -794,11 +1016,12 @@ def _gemini_schema(schema):
 
 
 FIELDS_MARK = 'فهرس حقول الفلاتر'
+ENTITIES_MARK = 'كيانات الاستعلام'
 
 
 def _render_prompt(template, today, circle_names):
     """
-    يعبّئ {today} و{weekday} و{circles} و{fields} في البرومت.
+    يعبّئ {today} و{weekday} و{circles} و{fields} و{entities} في البرومت.
     • {fields} = فهرس حقول الفلاتر المولَّد من ai_fields (يتجدد وحده مع أي حقل جديد).
       وإن كان البرومت المخصَّص بلا {fields} يُلحَق الفهرس تلقائياً في آخره، فلا يفوّت المساعد حقلاً أبداً.
     • آمن ضد التعبئة المزدوجة (لو كان البرومت معبّأً مسبقاً) وضد أقواس JSON غير المتوازنة:
@@ -807,11 +1030,13 @@ def _render_prompt(template, today, circle_names):
     try:
         text = template.format(today=today.isoformat(), weekday=_WEEKDAYS[today.weekday()],
                                circles='، '.join(circle_names) or '(لا توجد حلقات)',
-                               fields=ai_fields.catalog_text())
+                               fields=ai_fields.catalog_text(), entities=ai_entities.catalog_text())
     except (KeyError, IndexError, ValueError, AttributeError):
         text = template
     if FIELDS_MARK not in text:
         text += f'\n\n{FIELDS_MARK} (استعملها في filters):\n{ai_fields.catalog_text()}'
+    if ENTITIES_MARK not in text:
+        text += f'\n\n{ENTITIES_MARK} (لـ mode=query):\n{ai_entities.catalog_text()}'
     return text
 
 
@@ -838,19 +1063,25 @@ def _gemini_generation_config(model, thinking=True):
     return {'temperature': 0, 'maxOutputTokens': 1024}
 
 
-def build_request_body(question, today, circle_names, model, kind='anthropic', prompt=None, thinking=True):
-    """يبني جسم الطلب بحسب نوع المزوّد. البرومت يُعبَّأ بالتاريخ وأسماء الحلقات."""
-    system = _render_prompt(prompt or DEFAULT_SYSTEM_PROMPT, today, circle_names)
-    schema = build_tool_schema()
+def build_request_body(question, today, circle_names, model, kind='anthropic', prompt=None, thinking=True,
+                       schema=None, system=None):
+    """
+    يبني جسم الطلب بحسب نوع المزوّد. البرومت يُعبَّأ بالتاريخ وأسماء الحلقات،
+    أو يُمرَّر `system` جاهزاً مع `schema` أداة أخرى (صياغة الجواب النصي).
+    """
+    if system is None:
+        system = _render_prompt(prompt or DEFAULT_SYSTEM_PROMPT, today, circle_names)
+    schema = schema or build_tool_schema()
+    tool_name = schema['name']
 
     if kind == 'anthropic':
         return {
             'model': model,
-            'max_tokens': 1024,
+            'max_tokens': 2048,
             'system': system,
             'messages': [{'role': 'user', 'content': question}],
             'tools': [schema],
-            'tool_choice': {'type': 'tool', 'name': TOOL_NAME},
+            'tool_choice': {'type': 'tool', 'name': tool_name},
         }
 
     if kind == 'gemini':
@@ -859,24 +1090,24 @@ def build_request_body(question, today, circle_names, model, kind='anthropic', p
             'contents': [{'role': 'user', 'parts': [{'text': question}]}],
             'tools': [{'functionDeclarations': [_gemini_schema(schema)]}],
             'toolConfig': {'functionCallingConfig': {'mode': 'ANY',
-                                                     'allowedFunctionNames': [TOOL_NAME]}},
+                                                     'allowedFunctionNames': [tool_name]}},
             'generationConfig': _gemini_generation_config(model, thinking),
         }
 
     # OpenAI-compatible: نفس الأداة بصيغة function calling
     return {
         'model': model,
-        'max_tokens': 1024,
+        'max_tokens': 2048,
         'messages': [{'role': 'system', 'content': system},
                      {'role': 'user', 'content': question}],
         'tools': [{'type': 'function', 'function': schema}],
-        'tool_choice': {'type': 'function', 'function': {'name': TOOL_NAME}},
+        'tool_choice': {'type': 'function', 'function': {'name': tool_name}},
     }
 
 
-def _extract_spec_anthropic(data):
+def _extract_spec_anthropic(data, name=TOOL_NAME):
     for block in data.get('content') or []:
-        if block.get('type') == 'tool_use' and block.get('name') == TOOL_NAME and isinstance(block.get('input'), dict):
+        if block.get('type') == 'tool_use' and block.get('name') == name and isinstance(block.get('input'), dict):
             return block['input']
         if block.get('type') == 'text' and (block.get('text') or '').strip().startswith('{'):
             try:
@@ -886,7 +1117,7 @@ def _extract_spec_anthropic(data):
     return None
 
 
-def _extract_spec_openai(data):
+def _extract_spec_openai(data, name=TOOL_NAME):
     choices = data.get('choices') or []
     if not choices:
         return None
@@ -894,7 +1125,7 @@ def _extract_spec_openai(data):
     calls = msg.get('tool_calls') or []
     for call in calls:
         fn = (call.get('function') or {})
-        if fn.get('name') == TOOL_NAME and fn.get('arguments'):
+        if fn.get('name') == name and fn.get('arguments'):
             try:
                 return json.loads(fn['arguments'])
             except ValueError:
@@ -908,12 +1139,12 @@ def _extract_spec_openai(data):
     return None
 
 
-def _extract_spec_gemini(data):
+def _extract_spec_gemini(data, name=TOOL_NAME):
     """يستخرج المواصفة من رد Gemini: functionCall أو نص JSON."""
     for cand in data.get('candidates') or []:
         for part in ((cand.get('content') or {}).get('parts') or []):
             call = part.get('functionCall') or {}
-            if call.get('name') == TOOL_NAME and isinstance(call.get('args'), dict):
+            if call.get('name') == name and isinstance(call.get('args'), dict):
                 return call['args']
             txt = (part.get('text') or '').strip()
             if txt.startswith('{'):
@@ -975,7 +1206,7 @@ def _gemini_alternatives(base_url, api_key, tried, http):
 
 
 def ask_llm(question, today, circle_names, api_key, model, http=None, timeout=30,
-            base_url=None, prompt=None):
+            base_url=None, prompt=None, schema=None, system=None):
     """
     يرسل السؤال (دون أي بيانات طلاب) ويعيد مواصفة خام.
     يعمل مع أي مزوّد/وكيل: Anthropic أو أي API متوافق مع OpenAI — يُحدَّد تلقائياً من العنوان.
@@ -1006,7 +1237,7 @@ def ask_llm(question, today, circle_names, api_key, model, http=None, timeout=30
         """طلب واحد لنموذج m، مع محاولة ثانية فقط للأعطال العابرة (مهلة/انقطاع اتصال/5xx)."""
         url = _endpoint(base_url, kind, m)
         body = build_request_body(question, today, circle_names, m, kind=kind, prompt=prompt,
-                                  thinking=thinking and m not in _NO_THINKING)
+                                  thinking=thinking and m not in _NO_THINKING, schema=schema, system=system)
         for attempt in (1, 2):
             try:
                 resp = http.post(url, timeout=timeout, headers=headers, json=body)
@@ -1074,12 +1305,13 @@ def ask_llm(question, today, circle_names, api_key, model, http=None, timeout=30
     except ValueError:
         raise AssistantError('استجابة غير مفهومة من الخدمة.', 'api')
 
+    tool_name = (schema or {}).get('name', TOOL_NAME)
     if kind == 'anthropic':
-        spec = _extract_spec_anthropic(data)
+        spec = _extract_spec_anthropic(data, tool_name)
     elif kind == 'gemini':
-        spec = _extract_spec_gemini(data)
+        spec = _extract_spec_gemini(data, tool_name)
     else:
-        spec = _extract_spec_openai(data)
+        spec = _extract_spec_openai(data, tool_name)
     if isinstance(spec, dict):
         return spec
     raise AssistantError('لم أتمكن من تحويل السؤال إلى استعلام. أعد صياغته أو استخدم «تعديل التفسير».', 'parse')

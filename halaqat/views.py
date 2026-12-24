@@ -4486,21 +4486,34 @@ def stats_assistant_page(request):
     })
 
 
-def _assistant_run_response(request, raw, question, via):
-    today = timezone.localdate()
+def _assistant_execute(request, spec, warnings, question, via, extra=None, explain=None):
+    """ينفّذ مواصفة منظَّفة (stats أو query) ويسجّلها ويعيد الرد. `explain` = إعدادات المزوّد لصياغة الجواب النصي."""
     try:
-        spec, warnings = ai_query.validate_spec(raw, cache_utils.circles(), today)
-    except Exception:
-        _assistant_log_.exception('تعذّر التحقق من مواصفة المساعد')
-        return JsonResponse({'ok': False, 'error': 'مواصفة غير صالحة'}, status=400)
-    try:
-        result = ai_query.run_spec(spec)
+        result = ai_query.run_any(spec)
     except Exception:
         _assistant_log_.exception('فشل تنفيذ استعلام المساعد: %s', spec)
         _assistant_log(request, question, spec, via, 0, False, 'خطأ أثناء التنفيذ')
-        return JsonResponse({'ok': False, 'error': 'تعذّر تنفيذ الاستعلام. جرّب تبسيط السؤال أو عدّل التفسير يدوياً.'}, status=500)
+        return JsonResponse({'ok': False, 'error': 'تعذّر تنفيذ الاستعلام. جرّب تبسيط السؤال أو إعادة صياغته.'}, status=500)
+    if explain:
+        text = ai_query.narrate(question, result, explain['api_key'], explain['model'], base_url=explain['base_url'])
+        if text:
+            result['answer_text'] = text
     _assistant_log(request, question, spec, via, result['row_count'], True)
-    return JsonResponse({'ok': True, 'spec': spec, 'result': result, 'warnings': warnings})
+    payload = {'ok': True, 'spec': spec, 'result': result, 'warnings': warnings}
+    payload.update(extra or {})
+    return JsonResponse(payload)
+
+
+def _assistant_run_response(request, raw, question, via):
+    today = timezone.localdate()
+    try:
+        spec, warnings, _errors = ai_query.validate_any(raw, cache_utils.circles(), today)
+    except Exception:
+        _assistant_log_.exception('تعذّر التحقق من مواصفة المساعد')
+        return JsonResponse({'ok': False, 'error': 'مواصفة غير صالحة'}, status=400)
+    if spec is None:
+        return JsonResponse({'ok': False, 'error': '؛ '.join(warnings[:2]) or 'مواصفة غير صالحة'}, status=400)
+    return _assistant_execute(request, spec, warnings, question, via)
 
 
 @admin_account_required
@@ -4532,11 +4545,67 @@ def stats_assistant_ask(request):
     except ai_query.AssistantError as e:
         _assistant_log(request, question, None, 'ai', 0, False, e.message)
         return JsonResponse({'ok': False, 'code': e.code, 'error': e.message}, status=502 if e.code in ('network', 'api') else 400)
-    if raw.get('unsupported'):
-        reason = str(raw.get('reason') or 'السؤال خارج نطاق الإحصائيات المدعومة (حضور، سبر، تسميع).')[:200]
+    model, base_url = ai_cfg.effective_model(), ai_cfg.effective_base_url()
+    kind = ai_query.classify(raw)
+    assumptions = str(raw.get('assumptions') or '').strip()[:300] if isinstance(raw.get('assumptions'), str) else ''
+
+    if kind == 'unsupported':
+        reason = str(raw.get('reason') or 'هذا الطلب خارج ما يستطيع المساعد تنفيذه (قراءة وتحليل بيانات النظام فقط).')[:200]
         _assistant_log(request, question, None, 'ai', 0, False, reason)
         return JsonResponse({'ok': False, 'code': 'unsupported', 'error': reason})
-    return _assistant_run_response(request, raw, question, 'ai')
+
+    if kind == 'clarify':
+        ask = str(raw.get('clarify_question') or '').strip()[:200]
+        options = raw.get('clarify_options') if isinstance(raw.get('clarify_options'), list) else []
+        options = [str(o).strip()[:80] for o in options if str(o).strip()][:4]
+        if ask:
+            _assistant_log(request, question, None, 'ai', 0, False, 'توضيح: ' + ask)
+            return JsonResponse({'ok': True, 'kind': 'clarify', 'clarify': {'question': ask, 'options': options}})
+
+    if kind == 'text':
+        text = str(raw.get('text') or '').strip()[:1500]
+        if text:
+            _assistant_log(request, question, None, 'ai', 0, True)
+            result = {'title': str(raw.get('title') or 'الجواب').strip()[:80] or 'الجواب', 'view': 'text', 'mode': 'text',
+                      'answer_text': text, 'understood': '', 'columns': [], 'rows': [], 'summary': None,
+                      'row_count': 0, 'truncated': False, 'period': ['', ''], 'notes': []}
+            return JsonResponse({'ok': True, 'kind': 'text', 'spec': None, 'result': result, 'warnings': [],
+                                 'assumptions': assumptions})
+
+    if kind in ('clarify', 'text'):                    # ردّ فارغ المحتوى: لا نُنفّذ استعلاماً افتراضياً بصمت
+        _assistant_log(request, question, None, 'ai', 0, False, 'ردّ غير مفهوم من النموذج')
+        return JsonResponse({'ok': False, 'code': 'invalid',
+                             'error': 'لم أفهم السؤال بما يكفي. جرّب صياغة أخرى أو اذكر ما تريد بوضوح.'}, status=400)
+
+    # stats / query: تحقق، وإن كان فيه ما يغيّر المعنى تُعاد محاولة واحدة بعد إرسال الأخطاء للنموذج
+    try:
+        spec, warnings, errors = ai_query.validate_any(raw, circles, today)
+    except Exception:
+        _assistant_log_.exception('تعذّر التحقق من مواصفة المساعد')
+        return JsonResponse({'ok': False, 'error': 'مواصفة غير صالحة'}, status=400)
+    if errors or spec is None:
+        try:
+            retry = ai_query.ask_llm(ai_query.repair_question(question, raw, errors or warnings), today, names, api_key,
+                                     model, base_url=base_url,
+                                     prompt=ai_cfg.prompt_for(today, names, ai_query._WEEKDAYS[today.weekday()]))
+        except ai_query.AssistantError:
+            retry = None
+        if retry is not None and ai_query.classify(retry) in ('stats', 'query'):
+            spec2, warnings2, errors2 = ai_query.validate_any(retry, circles, today)
+            if spec2 is not None and (spec is None or len(errors2) <= len(errors)):
+                raw, spec, warnings, errors = retry, spec2, warnings2, errors2
+                assumptions = str(raw.get('assumptions') or '').strip()[:300] if isinstance(raw.get('assumptions'), str) else ''
+    if spec is None:
+        reason = '؛ '.join(warnings[:2]) or 'تعذّر فهم السؤال'
+        _assistant_log(request, question, None, 'ai', 0, False, reason[:250])
+        return JsonResponse({'ok': False, 'code': 'invalid',
+                             'error': f'لم أستطع بناء استعلام من سؤالك ({reason}). جرّب صياغة أخرى أو اذكر الكيان بوضوح.'},
+                            status=400)
+    explain = None
+    if raw.get('explain') is True and getattr(settings, 'ASSISTANT_NARRATE', True):
+        explain = {'api_key': api_key, 'model': model, 'base_url': base_url}
+    return _assistant_execute(request, spec, warnings, question, 'ai',
+                              extra={'assumptions': assumptions} if assumptions else None, explain=explain)
 
 
 @admin_account_required
@@ -4561,8 +4630,10 @@ def stats_assistant_export(request, fmt):
     if data is None:
         return HttpResponse('مواصفة غير صالحة', status=400)
     try:
-        spec, _warnings = ai_query.validate_spec(data, cache_utils.circles(), timezone.localdate())
-        result = ai_query.run_spec(spec)
+        spec, _warnings, _errors = ai_query.validate_any(data, cache_utils.circles(), timezone.localdate())
+        if spec is None:
+            return HttpResponse('مواصفة غير صالحة', status=400)
+        result = ai_query.run_any(spec)
     except Exception:
         _assistant_log_.exception('فشل تصدير نتيجة المساعد')
         return HttpResponse('تعذّر تنفيذ الاستعلام للتصدير', status=500)
@@ -4576,6 +4647,33 @@ def stats_assistant_export(request, fmt):
     response['Content-Disposition'] = (f'attachment; filename="masjid_taha_stats_{stamp}.{fmt}"; '
                                        f"filename*=UTF-8''{quote(result['title'])}_{stamp}.{fmt}")
     return response
+
+
+def assistant_failure_rows(days=90, limit=100):
+    """
+    الأسئلة التي لم يستطع المساعد الإجابة عنها (مرفوضة/تحتاج توضيحاً/فشلت)، مجمَّعة بنص السؤال بعد توحيد الهمزات
+    ومرتَّبة بالتكرار — هي قائمة ما ينقص السجلّ (كيان أو حقل أو صيغة) في ai_entities.py.
+    """
+    since = timezone.now() - datetime.timedelta(days=days)
+    groups = {}
+    for h in (AssistantQuery.objects.filter(ok=False, created_at__gte=since).exclude(question='')
+              .order_by('-created_at', '-id')[:3000]):
+        key = ai_query.norm_ar(h.question)
+        g = groups.setdefault(key, {'question': h.question, 'count': 0, 'users': set(), 'last': h.created_at,
+                                    'error': h.error})
+        g['count'] += 1
+        g['users'].add(h.user)
+    ordered = sorted(groups.values(), key=lambda g: (-g['count'], -g['last'].timestamp()))[:limit]
+    return [{'question': g['question'], 'count': g['count'], 'users': len(g['users']), 'error': g['error'],
+             'last': timezone.localtime(g['last']).strftime('%Y-%m-%d %H:%M')} for g in ordered]
+
+
+@admin_account_required
+def stats_assistant_failures(request):
+    """صفحة «أسئلة لم يُجَب عنها»: ما يسأله المستخدمون ولا يجيده المساعد بعد، مرتَّباً بالتكرار."""
+    return render(request, 'halaqat/stats_assistant_failures.html', {
+        'active_nav': 'stats', 'rows': assistant_failure_rows(),
+    })
 
 
 # ── المفصولون: سجلات محفوظة خارج الحلقات، تنتظر العودة ──────────────────────

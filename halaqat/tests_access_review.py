@@ -48,7 +48,8 @@ class AccessReviewTests(TestCase):
         self.client.force_login(self.teacher_user)
         pages = [('admin_panel', []), ('sort_students', []), ('sort_students_export', ['xlsx']),
                  ('teacher_links', []), ('circles_order', []), ('withdrawn_students', []),
-                 ('edit_circle', [self.c2.pk]), ('edit_course', [1]), ('stats_assistant', [])]
+                 ('edit_circle', [self.c2.pk]), ('edit_course', [1]), ('stats_assistant', []),
+                 ('stats_assistant_failures', [])]
         for name, args in pages:
             with self.subTest(name=name):
                 self.assertEqual(self.client.get(reverse(name, args=args)).status_code, 403)

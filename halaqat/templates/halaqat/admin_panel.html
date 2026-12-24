@@ -352,6 +352,36 @@
     </form>
     </div>
   </div>
+<div class="panel">
+    <h3>👥 رسالة لمجموعة من الطلاب</h3>
+    <div class="panel-body">
+    <form method="post" action="{% url 'whatsapp_group_preview' %}">
+      {% csrf_token %}
+      <div class="field">
+        <label for="grp-kind">المجموعة</label>
+        <select name="group" id="grp-kind" onchange="document.getElementById('grp-circles').hidden=this.value!=='circles';document.getElementById('grp-course').hidden=this.value!=='course'">
+          <option value="circles">حلقات أختارها</option>
+          <option value="all">كل طلاب الحلقات</option>
+          <option value="course">دورة أو درس</option>
+          <option value="waiting">قائمة الانتظار</option>
+        </select>
+      </div>
+      <div class="field" id="grp-circles">
+        {% for c in circles %}<label style="display:inline-block;margin-inline-end:14px"><input type="checkbox" name="circles" value="{{ c.id }}"> {{ c.name }}</label>{% endfor %}
+      </div>
+      <div class="field" id="grp-course" hidden>
+        <label for="grp-course-id">الدورة</label>
+        <select name="course" id="grp-course-id">{% for c in courses %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
+      </div>
+      <div class="field">
+        <label for="grp-message">نص الرسالة</label>
+        <textarea name="message" id="grp-message" rows="6" required placeholder="السلام عليكم ورحمة الله وبركاته، ولي أمر الطالب {student_name} ..."></textarea>
+        <small>يمكن استخدام: {student_name} و {circle_name} و {date}</small>
+      </div>
+      <button type="submit" class="btn-primary">معاينة المستلمين قبل الإرسال</button>
+    </form>
+    </div>
+</div>
 </section>
 <section class="subpane" data-tab="viewers" data-group="الحسابات" data-title="👁 حسابات المشاهدة">
 <div class="panel">

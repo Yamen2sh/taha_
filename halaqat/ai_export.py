@@ -50,7 +50,7 @@ def build_xlsx(result):
                 cell.alignment = Alignment(horizontal='right', vertical='center')
             else:
                 cell.alignment = Alignment(horizontal='center', vertical='center')
-                cell.number_format = '0"%"' if c['kind'] == 'pct' else '0'
+                cell.number_format = {'pct': '0"%"', 'num': '0.0'}.get(c['kind'], '0')
 
     for row in rows:
         ws.append([('' if v is None else v) for v in row])

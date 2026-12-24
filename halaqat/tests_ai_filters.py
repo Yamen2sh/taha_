@@ -154,7 +154,7 @@ class PromptTests(SimpleTestCase):
         self.assertTrue(ai_query.is_stock_prompt(''))
         self.assertTrue(ai_query.is_stock_prompt(ai_query.DEFAULT_SYSTEM_PROMPT))
         self.assertFalse(ai_query.is_stock_prompt('برومتي الخاص'))
-        self.assertEqual(len(ai_query.LEGACY_PROMPT_SHA1), 1)
+        self.assertEqual(len(ai_query.LEGACY_PROMPT_SHA1), 2)
 
 
 class UrlParsingTests(SimpleTestCase):
