@@ -23,6 +23,8 @@ from .whatsapp_utils import (normalize_chat_id, send_whatsapp_text, wake_whatsap
                              whatsapp_number_available)
 
 SALT = 'whatsapp-group-preview'
+# توحيد أشكال الهمزة حتى لا تتفرق أسماء «أ/إ/آ/ا»، وحذف التشكيل
+_SORT_MAP = str.maketrans('أإآٱ', 'اااا', 'ًٌٍَُِّْـ')
 
 
 def _back():
@@ -79,6 +81,8 @@ def preview(request):
         phones = s.phones()
         people.append({'id': s.pk, 'name': s.name, 'circle': s.circle.name if s.circle_id else '',
                        'phones': phones, 'can_send': any(normalize_chat_id(p) for p in phones)})
+    if request.POST.get('group') == 'all':
+        people.sort(key=lambda p: ' '.join(p['name'].translate(_SORT_MAP).split()))
     token = signing.dumps({'user': request.user.pk, 'title': title, 'message': text,
                            'people': people, 'nonce': secrets.token_hex(24)},
                           salt=SALT, compress=True)

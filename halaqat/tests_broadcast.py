@@ -25,3 +25,11 @@ class GroupMessageTests(TestCase):
         thread.assert_called_once()
         from .broadcast import _WHATSAPP_SEND_LOCK
         _WHATSAPP_SEND_LOCK.release()
+
+    def test_all_students_sorted_by_name(self):
+        other = Circle.objects.create(name='أ')
+        for name in ('يوسف', 'إبراهيم', 'بلال'):
+            Student.objects.create(name=name, circle=other)
+        response = self.client.post(reverse('whatsapp_group_preview'), {'group': 'all', 'message': 'مرحبا'})
+        self.assertEqual([p['name'] for p in response.context['people']],
+                         ['إبراهيم', 'أحمد', 'بلال', 'يوسف'])
