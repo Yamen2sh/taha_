@@ -1,6 +1,6 @@
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
-from . import api_docs, app_api, broadcast, group_views, teacher_api, views
+from . import api_docs, app_api, broadcast, group_views, student_tools, teacher_api, views
 from .auth_views import LoginView
 
 urlpatterns = [
@@ -18,6 +18,8 @@ urlpatterns = [
     path('students/<int:pk>/edit/', views.edit_student, name='edit_student'),
     path('students/<int:pk>/contacts/', views.student_contacts, name='student_contacts'),
     path('students/<int:pk>/delete/', views.delete_student, name='delete_student'),
+    path('students/<int:student_id>/phones.json', student_tools.phones, name='student_phones_json'),
+    path('students/<int:student_id>/daily-report/', student_tools.daily_report_image, name='student_daily_report'),
     path('admin-panel/', views.admin_panel, name='admin_panel'),
     path('admin-panel/viewers/<int:pk>/delete/', views.delete_viewer, name='delete_viewer'),
     path('absentees/', views.absentees_list, name='absentees_list'),

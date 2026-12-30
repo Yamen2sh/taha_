@@ -15,11 +15,14 @@
     · {% if last_sabr %}آخر سبر: {{ last_sabr.date|date:"Y-m-d" }}{% else %}لا يوجد سبر مسجّل{% endif %}
     {% if student.notes %} · ملاحظات: {{ student.notes }}{% endif %}
   </div>
+  {% if not is_viewer %}<button type="button" class="btn-secondary" data-daily="{{ student.id }}" style="margin-top:10px">🖼 تقرير اليوم (صورة)</button>{% endif %}
   {# أرقام التواصل بصفاتها وأزرار المراسلة — صفته تُكتب بجانب الرقم #}
   <div class="ph-card" style="margin-top:10px">
-    <div class="ph-name" style="font-size:13px">📇 أرقام التواصل · <a href="{% url 'student_contacts' student.id %}" data-contact-modal>إدارة الأرقام والأولوية</a></div>
+    <div class="ph-name" style="font-size:13px">📇 أرقام التواصل · <a href="{% url 'student_contacts' student.id %}" data-contact-modal>إدارة الأرقام والأولوية</a>{% if not is_viewer %} · <button type="button" class="qs-btn" data-phones="{{ student.id }}">＋ إضافة / حذف</button>{% endif %}</div>
+    <div data-phone-rows="{{ student.id }}">
     {% include 'halaqat/_phone_rows.html' with entries=student.phone_entries only %}
     {% if not student.phone_entries %}<div>لا توجد أرقام تواصل.</div>{% endif %}
+    </div>
     {% if student.notes %}<div class="ph-note">📝 {{ student.notes }}</div>{% endif %}
   </div>
 </div>
@@ -79,13 +82,15 @@
   {% if recitation.items %}
   <div class="table-scroll">
     <table class="admin-table" data-pager="10">
-      <thead><tr><th>التاريخ</th><th>المقطع</th><th>النوع</th><th>التقدير</th><th>ملاحظات</th></tr></thead>
+      <thead><tr><th>التاريخ</th><th>المقطع</th><th>النوع</th><th>التقدير</th><th>النقرات</th><th>الردّات</th><th>ملاحظات</th></tr></thead>
       <tbody>
         {% for x in recitation.items %}<tr>
           <td style="white-space:nowrap">{{ x.date|date:"Y-m-d" }}</td>
           <td>{{ x.range_display }} <span class="cmp-sub">({% if x.page_span %}{{ x.amount_display }}{% else %}{{ x.ayah_count }} آية{% endif %})</span></td>
           <td>{{ x.get_kind_display }}</td>
           <td>{{ x.get_grade_display|default:"—" }}</td>
+          <td>{% if x.partner_role == 'listener' %}—{% else %}{{ x.naqarat }}{% endif %}</td>
+          <td>{% if x.partner_role == 'listener' %}—{% else %}{{ x.raddat }}{% endif %}</td>
           <td style="white-space:pre-wrap">{{ x.notes_display|default:"—" }}</td>
         </tr>{% endfor %}
       </tbody>

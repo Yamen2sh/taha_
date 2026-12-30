@@ -439,7 +439,8 @@ def import_workbook(wb, mode='merge'):
                 surah=surah_mode,
                 from_page=from_page, to_page=to_page,
                 from_surah=from_surah, from_ayah=from_ayah, to_surah=to_surah, to_ayah=to_ayah,
-                grade=grade_map.get(_clean(_cell(row, 8)), ''), notes=_clean(_cell(row, 9))[:255]))
+                grade=grade_map.get(_clean(_cell(row, 8)), ''), notes=_clean(_cell(row, 9))[:255],
+                naqarat=min(max(_xid(row, 18) or 0, 0), 999), raddat=min(max(_xid(row, 19) or 0, 0), 999)))
         Recitation.objects.bulk_create(rec_objs, batch_size=500)
         results.append(('التسميع', len(rec_objs)))
 

@@ -25,17 +25,17 @@ from functools import wraps
 from django.contrib.auth import authenticate as django_authenticate
 from django.db import transaction
 from django.db.models import Count, Q
-from django.http import HttpRequest, JsonResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import path
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from . import cache_utils, permissions as P, roles, throttle, views
+from . import cache_utils, daily_report, permissions as P, roles, throttle, views
 from . import teacher_api as T
 from .forms import CircleForm, CourseForm, StudentForm, TeacherForm
 from django.contrib.auth.models import User
 from .models import (Attendance, Circle, Course, Recitation, Sabr, Student, Teacher,
-                     TeacherAccount, age_from_birth_date)
+                     TeacherAccount, PHONE_RELATIONS, age_from_birth_date)
 
 API_VERSION = 'v1'
 ROUTES = []                                  # كل مسار: dict(path, method, cap, fn, summary, ...)
@@ -77,9 +77,9 @@ class AppAuth(T._AppAuth):
 
 def _scoped_circles(user, role):
     """حلقات الأستاذ: الأساسية ثم البديلة (لليوم) ثم المرتبطة صراحةً — بنفس منطق الموقع."""
-    allowed = {c['id'] for c in roles.scoped_circles(user, cache_utils.circles())}
-    return list(Circle.objects.filter(pk__in=allowed).select_related('teacher')
-                .order_by('display_order', 'name', 'id'))
+    order = [c['id'] for c in roles.scoped_circles(user, cache_utils.circles())]    # حلقاته أولاً ثم المؤقتة
+    by_id = Circle.objects.select_related('teacher').in_bulk(order)
+    return [by_id[i] for i in order if i in by_id]
 
 
 def authenticate(request):
@@ -283,7 +283,7 @@ def me(request, auth):
     """يعتمد عليه التطبيق ليعرف ما يُظهره: الواجهة تُبنى من `capabilities` لا من اسم الدور."""
     return _ok(user=_user_payload(auth),
                circles=[{'id': c.id, 'name': c.name} for c in auth.circles] if auth.scoped else None,
-               features=_features(auth))
+               features=_features(auth), tabs=_tabs(auth))
 
 
 def _features(auth):
@@ -298,6 +298,17 @@ def _features(auth):
         if cap in caps:
             feats.append(key)
     return feats
+
+
+def _tabs(auth):
+    """التبويبات بأسمائها المعروضة: نفس تسميات الموقع، وللأستاذ بصيغة «ملفي / حلقتي»."""
+    feats = _features(auth)
+    labels = {'home': 'الرئيسية', 'recitation': 'اليومية', 'absentees': 'الغائبون', 'sabr': 'السبر',
+              'stats': 'الإحصائيات', 'courses': 'الدورات', 'teachers': 'الأساتذة'}
+    if auth.teacher:
+        labels.update(roles.teacher_labels(len(auth.circles)))
+    keys = ['home', 'recitation', 'absentees', 'sabr', 'stats', 'courses', 'teachers']
+    return [{'key': k, 'label': labels[k]} for k in keys if k in feats]
 
 
 # ══════════════════════════════════════════════════════════════
@@ -372,6 +383,70 @@ def absentees(request, auth):
                absent=group(data['grouped_absentees']), excused=group(data['grouped_excused']),
                late=group(data['grouped_late']),
                totals={'absent': data['total_absent'], 'excused': data['total_excused'], 'late': data['total_late']})
+
+
+@route('POST', 'absentees/update/', 'attendance.write', 'تعديل حالة طالب من قائمة الغائبين',
+       body={'type': 'object', 'required': ['student_id', 'date', 'status'], 'properties': {
+           'student_id': {'type': 'integer'}, 'date': {'type': 'string', 'format': 'date'},
+           'status': {'type': 'string', 'enum': ['present', 'late', 'excused', 'absent']}}},
+       tag='الحلقات والحضور')
+def absentee_update(request, auth):
+    """لا يحتاج التطبيق معرفة حلقة الطالب: تُستنتج منه وتُفحص صلاحيتها."""
+    data = _body(request)
+    student, error = _get_student(auth, _int(data.get('student_id'), 0))
+    if error:
+        return error
+    day = _date(data.get('date'))
+    status = str(data.get('status') or '')
+    if day is None or day > timezone.localdate():
+        return _err('تاريخ غير صالح (YYYY-MM-DD وغير مستقبلي).')
+    if status not in dict(Attendance.STATUS_CHOICES):
+        return _err('الحالة غير صالحة.')
+    if not student.circle_id or student.withdrawn_at or student.parked_at or student.waiting_since:
+        return _err('الطالب ليس في حلقة حالياً.')
+    Attendance.objects.update_or_create(student=student, date=day, defaults={'status': status})
+    cache_utils.invalidate_stats()
+    return _ok(student_id=student.id, date=day.isoformat(), status=status)
+
+
+def _report_request(request, auth, student_id):
+    student, error = _get_student(auth, student_id)
+    if error:
+        return None, error
+    day = daily_report.parse_day(request.GET.get('date'))
+    if day is None:
+        return None, _err('صيغة التاريخ غير صحيحة (YYYY-MM-DD).')
+    return daily_report.data(student, day), None
+
+
+_DATE_PARAM = [{'name': 'date', 'in': 'query', 'description': 'YYYY-MM-DD (الافتراضي اليوم)'}]
+
+
+@route('GET', 'students/<int:student_id>/daily-report/', 'students.read',
+       'تقرير الإنجاز اليومي: الحضور والتسميع والسبر', params=_DATE_PARAM, tag='الطلاب')
+def daily_report_json(request, auth, student_id):
+    report, error = _report_request(request, auth, student_id)
+    if error:
+        return error
+    if not auth.has('sabr.read'):
+        report['sabr'] = []
+    return _ok(**report)
+
+
+@route('GET', 'students/<int:student_id>/daily-report.png', 'students.read',
+       'صورة تقرير الإنجاز اليومي (PNG)', params=_DATE_PARAM, tag='الطلاب')
+def daily_report_png(request, auth, student_id):
+    report, error = _report_request(request, auth, student_id)
+    if error:
+        return error
+    if not auth.has('sabr.read'):
+        report['sabr'] = []
+    return HttpResponse(daily_report.render_png(report), content_type='image/png')
+
+
+@route('GET', 'phone-relations/', None, 'خيارات صلة القرابة لأرقام الطلاب', tag='الطلاب')
+def phone_relations(request, auth):
+    return _ok(relations=list(PHONE_RELATIONS))
 
 
 # ══════════════════════════════════════════════════════════════
@@ -511,7 +586,10 @@ def recitations_of(request, auth, student_id):
            'mode': {'type': 'string', 'enum': ['pages', 'surah']}, 'from_page': {'type': 'integer'},
            'to_page': {'type': 'integer'}, 'fraction': {'type': 'integer', 'enum': [1, 2, 3],
                                                        'description': 'ربع/نصف/ثلاثة أرباع صفحة (لصفحة واحدة)'},
-           'surah': {'type': 'integer'}, 'partner_id': {'type': 'integer'}, 'grade': {'type': 'string'},
+           'surah': {'type': 'integer'}, 'grade': {'type': 'string'},
+           'partner_id': {'type': 'integer', 'description': 'مع kind=review فقط'},
+           'naqarat': {'type': 'integer', 'description': 'عدد النقرات (0–999)'},
+           'raddat': {'type': 'integer', 'description': 'عدد الردّات (0–999)'},
            'date': {'type': 'string', 'format': 'date'}, 'client_uid': {'type': 'string'}}},
        tag='التسميع')
 def recitation_add(request, auth):

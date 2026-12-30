@@ -45,6 +45,7 @@ TEACHER_ALLOWED_URLS = {
     'recitation_page', 'recitation_student_info',
     'recitation_add', 'recitation_update', 'recitation_delete',
     'student_profile', 'student_quick_stats', 'student_contacts', 'edit_student',
+    'student_phones_json', 'student_daily_report',
     'search_students', 'students_index',
     'absentees_list', 'export_attendance_csv', 'stats_page', 'export_stats_pdf',
     'courses_list', 'course_detail', 'save_course_attendance', 'export_course_attendance_csv',
@@ -94,19 +95,23 @@ def scoped_circles(user, circles):
         return list(circles)
     today = timezone.localdate().isoformat()
     allowed = set()
+    temporary = set()
     for c in circles:
         if (c.get('teacher') or {}).get('id') == teacher.id:
             allowed.add(c['id'])
         sub = c.get('substitute') or {}
         if sub.get('id') == teacher.id and sub.get('date') == today:   # بديل ليوم الربط فقط
-            allowed.add(c['id'])
+            temporary.add(c['id'])
     from .models import TeacherAccount
     try:
         extra = set(TeacherAccount.objects.filter(user=user).values_list('teacher__circles__id', flat=True))
         allowed |= {x for x in extra if x}
     except Exception:
         pass
-    return [c for c in circles if c['id'] in allowed]
+    # حلقاته أولاً، ثم المؤقتة بالتوازي معها (موسومة temporary) — دون تغيير اسم أستاذها
+    own = [c for c in circles if c['id'] in allowed]
+    return own + [dict(c, temporary=True) for c in circles
+                  if c['id'] in temporary and c['id'] not in allowed]
 
 
 def can_use_circle(user, circle_id):
@@ -212,7 +217,7 @@ class ViewerAccessMiddleware:
 # الشريط الأساسي (يظهر في الجوال أسفل الشاشة): الأعمال اليومية فقط، بأسماء قصيرة لا تتشابه.
 _NAV_MAIN = [
     ('home', 'home', '🏠', 'الرئيسية'),
-    ('recitation_page', 'recitation', '🎙', 'التسميع'),
+    ('recitation_page', 'recitation', '📅', 'اليومية'),
     ('absentees_list', 'absentees', '🚫', 'الغائبون'),
     ('sabr_page', 'sabr', '📝', 'السبر'),
     ('stats_page', 'stats', '📊', 'الإحصائيات'),
@@ -247,6 +252,19 @@ _NAV_VIEWER_MAIN = [
 _NAV_VIEWER_MORE = [
     ('help_page', 'help', '❓', 'كيفية الاستخدام'),
 ]
+
+
+def teacher_labels(circle_count):
+    """تسميات التبويبات لحساب الأستاذ (بمفاتيح active_nav)، بالمفرد إن كانت له حلقة واحدة."""
+    one = circle_count <= 1
+    return {
+        'absentees': 'غائبو حلقتي' if one else 'غائبو حلقاتي',
+        'sabr': 'سبر طلابي',
+        'stats': 'إحصائياتي',
+        'courses': 'دوراتي',
+        'teachers': 'ملفي',
+        'circles': 'حلقتي' if one else 'حلقاتي',
+    }
 
 
 def _nav(items):
@@ -301,13 +319,21 @@ def roles_context(request):
         from django.urls import reverse
         mine = {'url': reverse('teacher_profile', args=[teacher.id]), 'key': 'teachers', 'icon': '👤', 'label': 'ملفي'}
         nav_groups.insert(0, {'title': 'حسابي', 'items': [mine]})
+    main = _nav(_NAV_VIEWER_MAIN if viewer else _NAV_MAIN)
+    labels = {}
+    if is_teacher_account:
+        from . import cache_utils
+        labels = teacher_labels(len(scoped_circles(user, cache_utils.circles())))
+        for item in main + [it for g in nav_groups for it in g['items']]:
+            item['label'] = labels.get(item['key'], item['label'])
     nav_more = [it for g in nav_groups for it in g['items']]
     return {
+        'my': labels,
         'own_teacher_id': teacher.id if teacher else None,
         'is_viewer': viewer,
         'is_superuser': is_super,
         'is_teacher_account': is_teacher_account,
-        'nav_main': _nav(_NAV_VIEWER_MAIN if viewer else _NAV_MAIN),
+        'nav_main': main,
         'nav_more': nav_more,
         'nav_groups': nav_groups,
     }

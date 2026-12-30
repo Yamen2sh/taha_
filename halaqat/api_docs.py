@@ -62,7 +62,9 @@ SCHEMAS = {
     'Login': {'type': 'object', 'required': ['username', 'password'], 'properties': {
         'username': {'type': 'string'}, 'password': {'type': 'string', 'format': 'password'}}},
     'LoginResult': {'type': 'object', 'required': ['ok', 'token', 'circle'], 'properties': {
-        'ok': {'type': 'boolean'}, 'token': {'type': 'string'}, 'circle': ref('Circle')}},
+        'ok': {'type': 'boolean'}, 'token': {'type': 'string'}, 'circle': ref('Circle'),
+        'circles': {'type': 'array', 'items': ref('Circle'),
+                    'description': 'كل حلقات الحساب: الأساسية ثم المؤقتة. مرّر circle_id لاختيار إحداها.'}}},
     'Circle': {'type': 'object', 'properties': {
         'id': ID, 'name': {'type': 'string'}, 'teacher_name': {'type': 'string'},
         'student_count': {'type': 'integer'}}},
@@ -95,7 +97,10 @@ SCHEMAS = {
         'to_page': {'type': 'integer', 'minimum': 1, 'maximum': 604},
         'surah': {'type': 'integer', 'description': 'مطلوبة عند اختيار وضع السور.'},
         'grade': {'type': 'string', 'enum': ['', 'excellent', 'very_good', 'good', 'acceptable', 'repeat']},
-        'partner_id': ID, 'notes': {'type': 'string', 'maxLength': 255}}},
+        'partner_id': {'type': 'integer', 'description': 'طالب السرد؛ مع kind=review فقط.'},
+        'naqarat': {'type': 'integer', 'minimum': 0, 'maximum': 999, 'description': 'عدد النقرات'},
+        'raddat': {'type': 'integer', 'minimum': 0, 'maximum': 999, 'description': 'عدد الردّات'},
+        'notes': {'type': 'string', 'maxLength': 255}}},
     'RecitationAdd': {'allOf': [ref('RecitationInput'), {'type': 'object', 'required': ['student_id'],
         'properties': {'student_id': ID, 'client_uid': {'type': 'string', 'maxLength': 60,
         'description': 'معرّف اختياري لتفادي تكرار الإضافة عند إعادة الطلب.'}}}]},
@@ -120,7 +125,7 @@ PATHS = {
         result=ref('PingResult'), description='لا يتطلب توكنًا ولا يختبر صلاحيته أو اتصال قاعدة البيانات.')},
     '/api/teacher-app/circle/students/': {'get': operation('طلاب الحلقة وحالاتهم',
         params=[param('date', 'التاريخ اختياري؛ الافتراضي اليوم.', schema=DATE)], result=ref('StudentsResult'),
-        description='تعرض الحلقة الأولى المتاحة للحساب؛ البيانات بحسب الطلاب الموجودين حاليًا.')},
+        description='تعرض حلقة الحساب الأولى، أو المحددة بالمعامل circle_id (ويُقبل في كل نقاط circle/)؛ البيانات بحسب الطلاب الموجودين حاليًا.')},
     '/api/teacher-app/circle/attendance/': {'post': operation('حفظ الحضور', body=ref('AttendanceRequest'),
         result=ref('AttendanceResult'), description='قد ينجح حفظ بعض الطلاب ويُرفض آخرون؛ افحص saved وrejected.')},
     '/api/teacher-app/circle/stats/': {'get': operation('إحصاءات الحلقة في فترة',

@@ -1450,3 +1450,21 @@ label.shake{animation:shakeX .3s 2}
 .subtabs .subtab-group:not(:first-child) { border-right: 2px solid var(--accent-light, #e4dccd); margin-right: 4px; padding-right: 10px; }
 .panel>.ai-empty{text-align:center;color:#9c8a71;padding:18px}
 .ai-edit[hidden],.table-scroll[hidden],.ai-export [hidden]{display:none}
+
+/* نوافذ الطالب: الأرقام والتقرير اليومي */
+.st-sheet{width:min(94vw,460px);max-height:88vh;padding:0;border:1px solid var(--surface-border,#e8ddce);border-radius:16px;
+  background:var(--white);color:var(--ink);overflow:auto}
+.st-sheet::backdrop{background:rgba(0,0,0,.5)}
+.st-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;position:sticky;top:0;background:var(--white)}
+.st-body{padding:0 14px 16px}
+.st-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--accent-light)}
+.st-row span{display:flex;flex-direction:column;font-size:13px}
+.st-add{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.st-add input,.st-add select{flex:1 1 130px;padding:9px;border-radius:9px;border:1px solid var(--accent-light);background:var(--bg);color:var(--ink);font-family:inherit;font-size:16px}
+.st-add .btn-primary,.st-add .btn-secondary{width:auto;text-decoration:none;cursor:pointer}
+.st-img{display:block;width:100%;height:auto;border-radius:10px}
+.rc-counts{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}
+.rc-counts .rc-point{margin:0}
+.rc-counts input{width:64px;text-align:center}
+.rc-step-count{width:36px;height:38px;border:1px solid var(--accent-light);background:var(--bg-alt);color:var(--ink);
+  border-radius:9px;font-size:18px;cursor:pointer}

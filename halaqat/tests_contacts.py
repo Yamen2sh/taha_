@@ -34,7 +34,7 @@ class StudentContactTests(TestCase):
         return response, notify
 
     def test_add_extra_as_primary_move_then_delete_with_confirmation_and_notification(self):
-        token = self.preview(action='add', number='963933333333', label='العم', priority='1')
+        token = self.preview(action='add', number='963933333333', label='عم', priority='1')
         self.assertEqual(StudentExtraPhone.objects.count(), 0)  # المعاينة لا تحفظ
         response, notify = self.confirm(token)
         self.assertEqual(response.status_code, 302)
@@ -45,7 +45,7 @@ class StudentContactTests(TestCase):
         self.assertEqual(self.student.phones(), ['963933333333', '0942123456', '0966666666'])
         extra = StudentExtraPhone.objects.get()
         entries = self.student.phone_entries()
-        self.assertEqual(entries[0]['label'], 'العم')
+        self.assertEqual(entries[0]['label'], 'عم')
         token = self.preview(action='move', key='alt1', priority='1')
         self.confirm(token)
         self.student.refresh_from_db()
@@ -81,7 +81,7 @@ class StudentContactTests(TestCase):
     def test_duplicate_number_and_invalid_input_are_not_added(self):
         for number in ('0942123456', 'abc', ''):
             self.client.post(self.url, {'preview': '1', 'action': 'add', 'number': number,
-                                        'label': 'أب', 'priority': '1'})
+                                        'label': 'والد', 'priority': '1'})
         self.assertEqual(StudentExtraPhone.objects.count(), 0)
 
     def test_other_teacher_cannot_change_phone(self):
@@ -96,7 +96,7 @@ class StudentContactTests(TestCase):
     def test_phone_export_and_reimport_preserve_all_numbers_and_order(self):
         from io import BytesIO
         from openpyxl import load_workbook
-        extra = StudentExtraPhone.objects.create(student=self.student, number='0933333333', label='العم')
+        extra = StudentExtraPhone.objects.create(student=self.student, number='0933333333', label='عم')
         extra2 = StudentExtraPhone.objects.create(student=self.student, number='0955555555', label='الخالة')
         self.student.phone_order = [f'extra:{extra.pk}', 'alt1', 'primary', f'extra:{extra2.pk}']
         self.student.save()
@@ -129,7 +129,7 @@ class StudentContactTests(TestCase):
     def test_backup_restores_additional_numbers_and_primary_order(self):
         from io import BytesIO
         from openpyxl import load_workbook
-        extra = StudentExtraPhone.objects.create(student=self.student, number='0933333333', label='العم')
+        extra = StudentExtraPhone.objects.create(student=self.student, number='0933333333', label='عم')
         self.student.phone_order = [f'extra:{extra.pk}', 'primary', 'alt1']
         self.student.notes = 'ملاحظة محفوظة'
         self.student.save()
@@ -149,7 +149,7 @@ class StudentContactTests(TestCase):
         self.assertEqual(result.status_code, 200, result.content)
         self.student.refresh_from_db()
         self.assertEqual(self.student.phones(), ['0933333333', '0942123456', '0966666666'])
-        self.assertEqual(self.student.phone_entries()[0]['label'], 'العم')
+        self.assertEqual(self.student.phone_entries()[0]['label'], 'عم')
         self.assertEqual(self.student.notes, 'ملاحظة محفوظة')
 
     def test_excel_wrong_extra_key_rolls_back_and_does_not_modify_other_student(self):
@@ -183,17 +183,17 @@ class StudentContactTests(TestCase):
 
     def test_edit_extra_and_legacy_phone_requires_confirmation(self):
         extra = StudentExtraPhone.objects.create(student=self.student, number='0933333333', label='عم')
-        token = self.preview(action='edit', key=f'extra:{extra.pk}', number='963933444555', label='الخالة')
+        token = self.preview(action='edit', key=f'extra:{extra.pk}', number='963933444555', label='خال')
         extra.refresh_from_db()
         self.assertEqual(extra.number, '0933333333')
         _, notify = self.confirm(token)
         notify.assert_called_once()
         extra.refresh_from_db()
-        self.assertEqual((extra.number, extra.label), ('963933444555', 'الخالة'))
-        token = self.preview(action='edit', key='primary', number='0944555666', label='الأم')
+        self.assertEqual((extra.number, extra.label), ('963933444555', 'خال'))
+        token = self.preview(action='edit', key='primary', number='0944555666', label='والدة')
         self.confirm(token)
         self.student.refresh_from_db()
-        self.assertEqual((self.student.phone, self.student.phone_label), ('0944555666', 'الأم'))
+        self.assertEqual((self.student.phone, self.student.phone_label), ('0944555666', 'والدة'))
 
     def test_student_admin_has_contact_modal_link_for_each_student(self):
         response = self.client.get(reverse('admin_panel'))
@@ -201,7 +201,7 @@ class StudentContactTests(TestCase):
         self.assertContains(response, 'الأرقام والأولوية')
 
     def test_contact_modal_flow_add_preview_confirm_and_delete(self):
-        token = self.preview(action='add', number='963944555666', label='الأم', priority='1')
+        token = self.preview(action='add', number='963944555666', label='والدة', priority='1')
         self.assertContains(self.client.get(self.url), 'أرقام أحمد')
         self.confirm(token)
         self.student.refresh_from_db()

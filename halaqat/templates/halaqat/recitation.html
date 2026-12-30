@@ -1,6 +1,6 @@
 {% extends "halaqat/base.html" %}
 {% load static %}
-{% block title %}التسميع — مسجد طه{% endblock %}
+{% block title %}اليومية — مسجد طه{% endblock %}
 {% block content %}
 <style>
   /* تاغات الحلقات: صغيرة، بجانب بعضها، لا تزاحم الأسماء */
@@ -22,13 +22,13 @@
 <div id="save-toast" class="save-toast">تم الحفظ ✓</div>
 
 <div class="page-header">
-  <h2>🎙 التسميع</h2>
+  <h2>📅 اليومية</h2>
   <div class="desc">الحضور والتسميع معاً — بجانب كل طالب مربع الحضور وزر إضافة التسميع بالصفحات.</div>
 </div>
 
 {# ───────── المحتوى المدمج من تبويب «الحلقات» (الإحصائيات + بطاقات الحلقات) ───────── #}
 <div class="stats-row">
-  <div class="stat-card"><div class="num">{{ total_circles }}</div><div class="lbl">عدد الحلقات</div></div>
+  <div class="stat-card"><div class="num">{{ total_circles }}</div><div class="lbl">{% if is_teacher_account %}{{ my.circles }}{% else %}عدد الحلقات{% endif %}</div></div>
   <div class="stat-card"><div class="num">{{ total_students }}</div><div class="lbl">إجمالي الطلاب</div></div>
   <div class="stat-card"><div class="num">{{ today|date:"d/m" }}</div><div class="lbl">تاريخ اليوم</div></div>
 </div>
@@ -46,15 +46,15 @@
 
 {% if circle_cards %}
 {# تاغات صغيرة للحلقات المتاحة للأستاذ — لا بطاقات كبيرة تعلو الأسماء #}
-<div class="circle-tags" role="navigation" aria-label="الحلقات">
-  <span class="circle-tags-lbl">الحلقات:</span>
+<div class="circle-tags" role="navigation" aria-label="{{ my.circles|default:'الحلقات' }}">
+  <span class="circle-tags-lbl">{{ my.circles|default:'الحلقات' }}:</span>
   {% for card in circle_cards %}
   <a href="?circle={{ card.circle.id }}#attendance"
      class="ctag{% if circle and card.circle.id == circle.id %} on{% endif %}"
      title="{% if card.circle.teacher %}الأستاذ {{ card.circle.teacher.name }} · {% endif %}{{ card.student_count }} طالب{% if card.today_rate is not None %} · {{ card.today_rate }}% حضور{% endif %}">
     {% if card.card_status == 'complete' %}<span class="ctag-dot ok" title="اكتمل تسجيل الحضور اليوم"></span>
     {% elif card.card_status == 'incomplete' %}<span class="ctag-dot part" title="{{ card.progress_recorded }} من {{ card.progress_total }} — لم يكتمل اليوم"></span>{% endif %}
-    {{ card.circle.name }}
+    {{ card.circle.name }}{% if card.circle.temporary %} ⏱{% endif %}
     <span class="ctag-n">{{ card.student_count }}</span>
   </a>
   {% endfor %}
@@ -117,7 +117,8 @@
       <div class="avatar teacher-avatar">👨‍🏫</div>
       <div>
         <a {% if not is_teacher_account or teacher.id == own_teacher_id %}href="{% url 'teacher_profile' teacher.id %}"{% endif %} class="student-link">{{ teacher.name }}</a>
-        <span class="role-tag">{% if teacher_is_substitute %}أستاذ بديل (يوم الربط){% else %}الأستاذ المسؤول{% endif %}</span>
+        <span class="role-tag">الأستاذ المسؤول</span>
+        {% if circle.temporary %}<span class="mini-tag temp">⏱ مضافة إلى حسابك مؤقتاً</span>{% endif %}
       </div>
     </div>
     <div class="tristate">
@@ -168,6 +169,8 @@
           </div>
           <div class="rc-btns">
             <button type="button" class="qs-btn rc-stats" onclick="openQuickStats({{ r.student.id }})" title="إحصائيات سريعة وأيام حضور آخر 4 أسابيع">📊</button>
+            <button type="button" class="qs-btn" data-phones="{{ r.student.id }}" title="أرقام الطالب">📞</button>
+            <button type="button" class="qs-btn" data-daily="{{ r.student.id }}" data-date="{{ selected_date|date:'Y-m-d' }}" title="التقرير اليومي">🖼</button>
             <button type="button" class="rc-add" data-open="{{ r.student.id }}">＋ تسميع</button>
           </div>
         </div>
@@ -268,7 +271,18 @@
         <button type="button" class="qs-btn" id="rc-page-only">صفحة واحدة فقط</button>
       </div>
 
-      {# «يسرد مع الطالب»: طالب آخر من الحلقة — قائمة قابلة للبحث #}
+      <div class="rc-counts">
+        {% for field, label in counter_fields %}
+        <div class="rc-point">
+          <span class="rc-lbl">{{ label }}</span>
+          <button type="button" class="rc-step-count" data-step="-1" data-for="rc-{{ field }}" aria-label="{{ label }} أقل">−</button>
+          <input type="number" id="rc-{{ field }}" min="0" max="999" inputmode="numeric" value="0" aria-label="عدد {{ label }}">
+          <button type="button" class="rc-step-count" data-step="1" data-for="rc-{{ field }}" aria-label="{{ label }} أكثر">+</button>
+        </div>
+        {% endfor %}
+      </div>
+
+      {# «يسرد مع الطالب» (للمراجعة فقط): طالب آخر — قائمة قابلة للبحث #}
       <div class="rc-partner" id="rc-partner-row" hidden>
         <span class="rc-lbl">🗣 يسرد مع</span>
         <input type="search" id="rc-partner-q" placeholder="ابحث باسم الطالب…" autocomplete="off"
@@ -323,7 +337,7 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 <script src="{% static 'halaqat/js/search.js' %}?v=2"></script>
 <script src="{% static 'halaqat/js/quran_pages.js' %}?v=1"></script>
-<script src="{% static 'halaqat/js/recitation.js' %}?v=3"></script>
-<script src="{% static 'halaqat/js/attendance.js' %}?v=5"></script>
+<script src="{% static 'halaqat/js/recitation.js' %}?v=4"></script>
+<script src="{% static 'halaqat/js/attendance.js' %}?v=6"></script>
 {% endif %}
 {% endblock %}

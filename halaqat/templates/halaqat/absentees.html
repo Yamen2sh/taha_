@@ -7,7 +7,7 @@
 {% csrf_token %}
 
 <div class="page-header">
-  <h2>الطلاب الغائبون</h2>
+  <h2>{{ my.absentees|default:'الطلاب الغائبون' }}</h2>
   <div class="desc">يمكنك تعديل حالة أي طالب مباشرة من هذه الصفحة وسيُحفظ فوراً</div>
 </div>
 
@@ -15,7 +15,7 @@
   <form method="get" class="date-form" style="margin-top:0; flex-wrap:wrap;">
     <input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
     <select name="circle" style="padding:9px 10px; border-radius:9px; border:1.5px solid var(--accent-light); font-family:inherit; font-size:13px; background:var(--bg);">
-      <option value="">كل الحلقات</option>
+      <option value="">{% if is_teacher_account %}كل {{ my.circles }}{% else %}كل الحلقات{% endif %}</option>
       {% for c in circles %}
         <option value="{{ c.id }}" {% if selected_circle_id == c.id %}selected{% endif %}>{{ c.name }}</option>
       {% endfor %}
@@ -68,5 +68,5 @@
 </div>
 {% endif %}
 
-<script src="{% static 'halaqat/js/attendance.js' %}?v=4"></script>
+<script src="{% static 'halaqat/js/attendance.js' %}?v=6"></script>
 {% endblock %}

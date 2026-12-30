@@ -21,7 +21,7 @@ class PartnerRecitationTests(TestCase):
         self.khalid = Student.objects.create(name='خالد', circle=self.c2)
 
     def _add(self, **extra):
-        data = {'kind': 'new', 'mode': 'pages', 'from_page': '1', 'to_page': '3',
+        data = {'kind': 'review', 'mode': 'pages', 'from_page': '1', 'to_page': '3',
                 'date': timezone.localdate().isoformat(), 'partner_id': str(self.khalid.id)}
         data.update(extra)
         return self.client.post(f'/recitation/student/{self.ahmad.id}/add/', data)
@@ -40,7 +40,7 @@ class PartnerRecitationTests(TestCase):
         self.khalid.refresh_from_db()
         self.assertIsNone(self.khalid.last_recitation())
         self.assertIsNone(self.khalid.last_recited_page)
-        self.assertEqual(self.ahmad.last_recited_page, 3)
+        self.assertIsNone(self.ahmad.last_recited_page)          # المراجعة لا تُقدّم الحفظ
         # خالد يستطيع تسجيل حفظه الحقيقي من الصفحة 1 رغم أنه استمع لصفحات 1-3
         r = self.client.post(f'/recitation/student/{self.khalid.id}/add/', {
             'kind': 'new', 'mode': 'pages', 'from_page': '1', 'to_page': '1',
@@ -150,7 +150,7 @@ class ProfileSummaryTests(TestCase):
     def test_listener_record_is_shown_but_not_counted(self):
         d = timezone.localdate().isoformat()
         self.client.post(f'/recitation/student/{self.a.id}/add/', {
-            'kind': 'new', 'mode': 'pages', 'from_page': '5', 'to_page': '6', 'date': d, 'partner_id': str(self.k.id)})
+            'kind': 'review', 'mode': 'pages', 'from_page': '5', 'to_page': '6', 'date': d, 'partner_id': str(self.k.id)})
         mine = self.client.get(f'/students/{self.a.id}/profile/').context['recitation']
         his = self.client.get(f'/students/{self.k.id}/profile/').context['recitation']
         self.assertEqual((mine['count'], mine['pages']), (1, 2))

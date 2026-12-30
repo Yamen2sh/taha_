@@ -108,12 +108,14 @@
       {% for r in rows %}
       <article class="ph-card">
         <div class="ph-name">{{ r.student.name }}</div>
-        <div class="ph-circle">{{ r.student.circle.name }} · <a href="{% url 'student_contacts' r.student.id %}" data-contact-modal>إدارة الأرقام والأولوية</a></div>
+        <div class="ph-circle">{{ r.student.circle.name }} · <button type="button" class="qs-btn" data-phones="{{ r.student.id }}">＋ إضافة / حذف</button> · <a href="{% url 'student_contacts' r.student.id %}" data-contact-modal>الأولوية والتعديل</a></div>
         <p>المجموعة العامة: {% if r.group_status.general == 'joined' %}منضم{% elif r.group_status.general == 'missing' %}غير منضم{% elif r.group_status.general == 'no_phone' %}بلا رقم صالح{% else %}غير معروف{% endif %}<br>
         مجموعة الحلقة: {% if r.group_status.circle_status == 'joined' %}منضم{% elif r.group_status.circle_status == 'missing' %}غير منضم{% elif r.group_status.circle_status == 'no_phone' %}بلا رقم صالح{% else %}غير معروف{% endif %}</p>
         {# كل رقم بصفته وزر مراسلة فورية — نفس ترتيب التجربة في التطبيق #}
+        <div data-phone-rows="{{ r.student.id }}">
         {% include 'halaqat/_phone_rows.html' with entries=r.entries only %}
-        {% if not r.count %}<div class="ph-num missing">لا يوجد رقم — أضِفه من ملف Excel</div>{% endif %}
+        {% if not r.count %}<div class="ph-num missing">لا يوجد رقم</div>{% endif %}
+        </div>
         {% if r.student.notes %}<div class="ph-note">📝 {{ r.student.notes }}</div>{% endif %}
       </article>
       {% endfor %}

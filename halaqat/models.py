@@ -9,6 +9,17 @@ def age_from_birth_date(birth_date, on=None):
     return on.year - birth_date.year - ((on.month, on.day) < (birth_date.month, birth_date.day))
 
 
+# قرابة صاحب الرقم بالطالب: قائمة مغلقة تُعرض منسدلةً. الصفات القديمة المخزّنة تبقى كما هي
+# إلى أن يغيّرها المستخدم.
+PHONE_RELATIONS = ('والد', 'والدة', 'أخ', 'أخت', 'جد', 'عم', 'خال')
+PHONE_RELATION_ERROR = 'اختر صلة القرابة من القائمة: ' + '، '.join(PHONE_RELATIONS)
+
+
+def relation_allowed(label, current=''):
+    """فارغة، أو من القائمة، أو الصفة القديمة نفسها دون تغيير."""
+    return label in ('', current) or label in PHONE_RELATIONS
+
+
 class Teacher(models.Model):
     """المعلم المسؤول عن حلقة أو أكثر"""
     name = models.CharField('اسم الأستاذ', max_length=150)
@@ -67,11 +78,9 @@ class Circle(models.Model):
 
     def teacher_on(self, date):
         """
-        الأستاذ المسؤول في يوم محدد: البديل إن كان يوم الربط المؤقت مطابقاً،
-        وإلا الأستاذ الأساسي. (الربط المؤقت انتهى بمجرد اختلاف اليوم.)
+        الأستاذ الذي تُسجَّل الحلقة باسمه: **الأساسي دائماً**. الربط المؤقت لا يستبدله،
+        بل يتيح الحلقة لحساب الأستاذ البديل يوم الربط (راجع `is_substituted_on`).
         """
-        if self.substitute_teacher_id and self.substitute_date and date and self.substitute_date == date:
-            return self.substitute_teacher
         return self.teacher
 
     def is_substituted_on(self, date):
@@ -648,6 +657,8 @@ class Recitation(models.Model):
         on_delete=models.SET_NULL, related_name='pair_twins',
     )
     notes = models.CharField('ملاحظات', max_length=255, blank=True, default='')
+    naqarat = models.PositiveSmallIntegerField('عدد النقرات', default=0)
+    raddat = models.PositiveSmallIntegerField('عدد الردّات', default=0)
     created_at = models.DateTimeField('وقت التسجيل', auto_now_add=True)
 
     class Meta:

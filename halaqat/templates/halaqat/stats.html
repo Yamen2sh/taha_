@@ -3,7 +3,7 @@
 {% block content %}
 
 <div class="page-header">
-  <h2>📊 الإحصائيات</h2>
+  <h2>📊 {{ my.stats|default:'الإحصائيات' }}</h2>
   <div class="desc">من {{ start|date:"Y-m-d" }} إلى {{ end|date:"Y-m-d" }} ({{ days_span }} يوماً)
     · {% if circle %}حلقة {{ circle.name }}{% elif is_teacher_account %}حلقاتك{% else %}كامل المسجد{% endif %}
     · {% if who == 'students' %}الطلاب فقط{% elif who == 'staff' %}الكادر فقط{% else %}الطلاب والكادر{% endif %}

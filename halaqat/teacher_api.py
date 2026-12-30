@@ -261,6 +261,14 @@ def _auth_required(view):
         auth = authenticate(request)
         if isinstance(auth, JsonResponse):
             return auth
+        wanted = request.GET.get('circle_id')
+        if wanted is None and request.method == 'POST':
+            wanted = _body(request).get('circle_id')
+        if wanted not in (None, ''):
+            wanted = _int(wanted)
+            if wanted is None or not auth.can_use(wanted):
+                return _err('هذه الحلقة ليست من حلقاتك.', status=403)
+            auth.circles.sort(key=lambda c: c.id != wanted)      # المطلوبة أولاً ⇒ auth.circle
         return view(request, auth, *args, **kwargs)
     wrapper.__name__ = getattr(view, '__name__', 'wrapped')
     wrapper.__doc__ = getattr(view, '__doc__', None)
@@ -345,6 +353,8 @@ def _recitation_json(rec, today=None):
         'partner_id': rec.partner_id,
         'partner_name': rec.partner_name,
         'partner_role': rec.partner_role,
+        'naqarat': rec.naqarat,
+        'raddat': rec.raddat,
     }
 
 
@@ -378,15 +388,17 @@ def login(request):
     if user.is_superuser:
         circles = list(Circle.objects.order_by('display_order', 'name', 'id'))
     elif teacher is not None:
-        circles = list(Circle.objects.filter(teacher=teacher)) or \
-                  list(Circle.objects.filter(substitute_teacher=teacher,
-                                             substitute_date=timezone.localdate()))
+        primary = list(Circle.objects.filter(teacher=teacher))
+        circles = primary + list(Circle.objects.filter(
+            substitute_teacher=teacher, substitute_date=timezone.localdate()
+        ).exclude(id__in=[c.id for c in primary]))
     else:
         return _err('هذا الحساب غير مرتبط بأستاذ — راجع الإدارة.', status=403)
     if not circles:
         return _err('لا توجد حلقة مسنَدة لهذا الحساب.', status=403)
 
-    return _ok(token=make_token(user.id), circle=_circle_info(circles[0]))
+    return _ok(token=make_token(user.id), circle=_circle_info(circles[0]),
+               circles=[_circle_info(c) for c in circles])
 
 
 # ══════════════════════════════════════════════════════════════
@@ -788,7 +800,7 @@ def recitation_update(request, auth):
     if not auth.can_use(rec.student.circle_id) if rec.student.circle_id else True:
         return _err('هذا السجل ليس في حلقاتك.', status=403)
 
-    parsed, message = views._parse_recitation_post(_recitation_request(data))
+    parsed, message = views._parse_recitation_post(_recitation_request(data), existing=rec)
     if message:
         return _err(message)
 

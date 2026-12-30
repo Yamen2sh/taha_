@@ -110,10 +110,9 @@ class DashboardTests(TestCase):
         self.c1.save()
         cache_utils.invalidate_reference()
         response = self.client.get(reverse('home'))
-        self.assertTrue(response.context['circle_rows'][0]['teacher_missing'])
-        TeacherAttendance.objects.create(teacher=self.t2, circle=self.c1, date=self.today, status='present')
-        response = self.client.get(reverse('home'))
-        self.assertEqual(response.context['circle_rows'][0]['state'], 'ok')
+        # الحلقة تبقى باسم أستاذها: الربط المؤقت لا يغيّر من يُنتظر تسجيله
+        row = response.context['circle_rows'][0]
+        self.assertEqual((row['state'], row['teacher_name']), ('ok', self.t1.name))
 
     def test_absences_and_linked_csv_respect_teacher_scope(self):
         self.client.force_login(self.user)

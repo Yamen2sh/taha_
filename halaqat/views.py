@@ -26,7 +26,7 @@ from . import ai_export, ai_query, cache_utils, quran, schema_guard
 from .models import (
     Teacher, Circle, Student, StudentExtraPhone, Attendance, TeacherAttendance,
     Course, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance, Sabr, Recitation, AssistantQuery,
-    AISettings,
+    AISettings, PHONE_RELATIONS, PHONE_RELATION_ERROR, relation_allowed,
 )
 from .forms import CircleForm, StudentForm, CourseForm, WhatsAppAbsentForm, ViewerAccountForm
 from .permissions import has_cap
@@ -68,8 +68,7 @@ def home(request):
     for circle in circles:
         total = students_by_circle.get(circle['id'], 0)
         recorded = recorded_by_circle.get(circle['id'], 0)
-        sub = circle.get('substitute')
-        teacher = sub if sub and sub.get('date') == selected_date.isoformat() else circle.get('teacher')
+        teacher = circle.get('teacher')
         teacher_missing = bool(teacher and (teacher['id'], circle['id']) not in teachers_done)
         state = 'empty' if not total else ('ok' if recorded == total and not teacher_missing else 'pending')
         circle_rows.append({'circle': circle, 'students': total, 'recorded': recorded,
@@ -171,14 +170,10 @@ def _circles_overview(user=None):
         if recorded_students and counted:
             rate = round((present_today / counted) * 100)
 
-        # اكتمال التسجيل: كل الطلاب + الأستاذ المسؤول اليوم (البديل يوم الربط المؤقت فقط، كما في الرئيسية)
+        # اكتمال التسجيل: كل الطلاب + أستاذ الحلقة (الربط المؤقت لا يغيّر أستاذها)
         total = circle['students']
         recorded = recorded_students
-        sub = circle.get('substitute')
-        if sub and sub.get('date') == today.isoformat():
-            teacher_id = sub['id']
-        else:
-            teacher_id = circle['teacher']['id'] if circle['teacher'] else None
+        teacher_id = circle['teacher']['id'] if circle['teacher'] else None
         if teacher_id:
             total += 1
             if (teacher_id, circle['id']) in teacher_done:
@@ -342,7 +337,7 @@ def circle_detail(request, circle_id):
     absent_count = sum(1 for s in student_rows if s['status'] == 'absent')
     excused_count = sum(1 for s in student_rows if s['status'] == 'excused')
 
-    # الأستاذ المسؤول في هذا اليوم (يحلّ الأستاذ البديل يوم الربط المؤقت فقط)
+    # الحلقة تبقى باسم أستاذها حتى مع وجود بديل مؤقت
     day_teacher = circle.teacher_on(selected_date)
     teacher_status = ''
     if day_teacher:
@@ -1086,6 +1081,8 @@ def student_contacts(request, pk):
                 priority = int(request.POST.get('priority') or len(entries) + 1)
                 if not 1 <= priority <= len(entries) + 1:
                     raise ValueError('أولوية الرقم خارج النطاق.')
+                if not relation_allowed(label):
+                    raise ValueError(PHONE_RELATION_ERROR)
                 if any(wa_number(e['number']) == wa_number(number) for e in entries):
                     raise ValueError('هذا الرقم موجود لهذا الطالب بالفعل.')
                 data.update(number=number, label=label, priority=priority)
@@ -1103,6 +1100,8 @@ def student_contacts(request, pk):
                     label = (request.POST.get('label') or '').strip()
                     if len(number) > 20 or len(label) > 40 or not wa_number(number):
                         raise ValueError('أدخل رقماً صحيحاً وصفة لا تزيد عن 40 حرفاً.')
+                    if not relation_allowed(label, entry['label']):
+                        raise ValueError(PHONE_RELATION_ERROR)
                     if any(e['key'] != key and wa_number(e['number']) == wa_number(number) for e in entries):
                         raise ValueError('هذا الرقم موجود لهذا الطالب بالفعل.')
                     data.update(number=number, label=label)
@@ -1200,7 +1199,8 @@ def student_contacts(request, pk):
 
     if request.method == 'POST':
         return HttpResponse('طلب غير صالح', status=400)
-    return render(request, 'halaqat/student_contacts.html', {'student': student, 'entries': student.phone_entries()})
+    return render(request, 'halaqat/student_contacts.html', {'student': student, 'entries': student.phone_entries(),
+                                                           'relations': PHONE_RELATIONS})
 
 
 @admin_account_required
@@ -1988,8 +1988,8 @@ def send_all_data_telegram(request):
     _style_sheet(ws_rec,
                  ['التاريخ', 'اسم الطالب', 'الحلقة', 'النوع', 'من سورة', 'من آية', 'إلى سورة', 'إلى آية',
                   'التقدير', 'ملاحظات', 'معرّف الطالب', 'معرّف الحلقة', 'رقم سورة البداية', 'رقم سورة النهاية',
-                  'من صفحة', 'إلى صفحة', 'السورة (وضع السور)', 'طريقة التسميع'],
-                 [14, 30, 28, 12, 14, 9, 14, 9, 12, 40, 11, 11, 12, 12, 10, 10, 14, 14])
+                  'من صفحة', 'إلى صفحة', 'السورة (وضع السور)', 'طريقة التسميع', 'النقرات', 'الردّات'],
+                 [14, 30, 28, 12, 14, 9, 14, 9, 12, 40, 11, 11, 12, 12, 10, 10, 14, 14, 9, 9])
     for r in Recitation.objects.select_related('student', 'student__circle').order_by('-date', 'student__name', 'id'):
         ws_rec.append([r.date.isoformat(), r.student.name,
                        r.student.circle.name if r.student.circle else 'بلا حلقة', r.get_kind_display(),
@@ -1998,7 +1998,7 @@ def send_all_data_telegram(request):
                        r.get_grade_display() if r.grade else '', r.notes or '',
                        r.student_id, r.student.circle_id, r.from_surah, r.to_surah,
                        r.from_page, r.to_page, quran.SURAH_NAME.get(r.surah, '') if r.surah else '',
-                       r.get_mode_display()])
+                       r.get_mode_display(), r.naqarat, r.raddat])
 
     # ── تجميع الملف وإرساله ───────────────────────────────────
     excel_buffer = io.BytesIO()
@@ -3971,6 +3971,7 @@ def _recitation_item(r, today):
         'partner_role': r.partner_role,
         'partner_role_display': r.get_partner_role_display() if r.partner_role else '',
         'notes': r.notes_display,
+        'naqarat': r.naqarat, 'raddat': r.raddat,
     }
 
 
@@ -4066,7 +4067,7 @@ def _check_new_pages(student, from_page, to_page, fraction):
     return None
 
 
-def _parse_recitation_post(request, student=None):
+def _parse_recitation_post(request, student=None, existing=None):
     """
     يقرأ حقول التسميع من POST ويتحقق منها. يعيد (قيم النموذج، نص الخطأ).
     طريقتان:
@@ -4094,9 +4095,12 @@ def _parse_recitation_post(request, student=None):
     if mode not in ('pages', 'surah'):
         mode = 'pages'
 
-    kind = post.get('kind') or 'new'
+    kind = post.get('kind') or (existing.kind if existing is not None else 'new')
     if kind not in dict(Recitation.KIND_CHOICES):
         return None, 'نوع التسميع غير صالح'
+    if (existing is not None and existing.partner_role == 'listener'
+            and existing.kind == 'review' and kind != 'review'):
+        return None, 'هذا سجل استماع في سرد؛ غيّر النوع من سجل السارد'
 
     surah = None
     if mode == 'surah':
@@ -4157,6 +4161,12 @@ def _parse_recitation_post(request, student=None):
     partner = None
     partner_name = ''
     raw_partner = (post.get('partner_id') or '').strip()
+    if raw_partner and kind != 'review':
+        # سجل سرد قديم من قبل هذا القيد: يبقى قابلاً للتعديل ما دام نوعه وزميله كما هما
+        legacy = (existing is not None and existing.kind == kind
+                  and str(existing.partner_id or '') == raw_partner)
+        if not legacy:
+            return None, 'السرد مع طالب آخر متاح عند اختيار «مراجعة» فقط'
     if raw_partner:
         pid = _pk_or_none(raw_partner)
         if pid:
@@ -4170,7 +4180,19 @@ def _parse_recitation_post(request, student=None):
                 return None, 'لا يمكن أن يسرد الطالب مع نفسه — اختر طالباً آخر'
             partner_name = partner.name[:150]
 
+    # النقرات والردات: ما لم يُرسَل لا يُلمس (عميل قديم لا يصفّر المخزّن)
+    counters = {}
+    for name, label in (('naqarat', 'النقرات'), ('raddat', 'الردّات')):
+        raw_count = str(post.get(name, '') or '').strip()
+        if not raw_count:
+            continue
+        value = _int(name)
+        if value is None or not 0 <= value <= 999:
+            return None, f'عدد {label} يجب أن يكون بين 0 و999'
+        counters[name] = value
+
     return {
+        **counters,
         'date': d, 'kind': kind, 'grade': grade, 'mode': mode,
         'from_page': from_page, 'to_page': to_page, 'fraction': fraction,
         'surah': surah if mode == 'surah' else None,
@@ -4247,7 +4269,7 @@ def recitation_page(request):
         'absent': sum(1 for r in rows if r['status'] == 'absent'),
     }
 
-    # الأستاذ المسؤول في ذلك اليوم (البديل يوم الربط المؤقت فقط)
+    # الحلقة تبقى باسم أستاذها حتى مع وجود بديل مؤقت
     day_teacher = circle_obj.teacher_on(selected_date) if circle_obj else None
     teacher_status = ''
     if day_teacher:
@@ -4287,6 +4309,7 @@ def recitation_page(request):
         'selected_date': selected_date, 'today': today,
         'surahs': quran.surahs_for_js(),
         'kinds': Recitation.KIND_CHOICES, 'grades': Recitation.GRADE_CHOICES,
+        'counter_fields': [('naqarat', 'النقرات'), ('raddat', 'الردّات')],
         'status_choices': Attendance.STATUS_CHOICES,
         'circle_rows_json': [{'id': r['student'].id, 'name': r['student'].name,
                               'last_page': r['last_page'],
@@ -4364,6 +4387,9 @@ def _apply_recitation_update(rec, data, partner_sent):
     data = dict(data)
     partner, name = data.pop('partner'), data.pop('partner_name')
     twin = _twin_of(rec)
+    # تحويل سرد من «مراجعة» إلى نوع آخر يُنهي السرد، ولو لم يُرسل العميل partner_id
+    if data['kind'] != 'review' and rec.kind == 'review' and rec.partner_id and partner is None:
+        partner_sent = True
     with transaction.atomic():
         changed = partner_sent and (partner.id if partner else None) != rec.partner_id
         for key, value in data.items():
@@ -4402,7 +4428,7 @@ def recitation_update(request, rec_id):
     rec = get_object_or_404(Recitation.objects.select_related('student', 'student__circle'), pk=rec_id)
     if not can_use_student(request.user, rec.student):
         return JsonResponse({'ok': False, 'error': 'هذا الطالب ليس في حلقاتك.'}, status=403)
-    data, err = _parse_recitation_post(request)
+    data, err = _parse_recitation_post(request, existing=rec)
     if err:
         return JsonResponse({'ok': False, 'error': err}, status=400)
     if data['partner'] is not None and data['partner'].id == rec.student_id:

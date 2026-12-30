@@ -2,7 +2,8 @@ import datetime
 
 from django import forms
 from django.utils import timezone
-from .models import Teacher, Circle, Student, Course
+from .models import (Teacher, Circle, Student, Course, PHONE_RELATIONS, PHONE_RELATION_ERROR,
+                     relation_allowed)
 
 
 class TeacherForm(forms.ModelForm):
@@ -91,11 +92,7 @@ class StudentForm(forms.ModelForm):
             # رقمان احتياطيان: يُجرَّب الأول ثم الثاني فالثالث عند إرسال واتساب
             'phone_alt1': forms.TextInput(attrs={'placeholder': 'يُجرَّب إن تعذّر الأول', 'dir': 'ltr'}),
             'phone_alt2': forms.TextInput(attrs={'placeholder': 'ثم هذا إن تعذّر الاثنان', 'dir': 'ltr'}),
-            # صفة حرّة يكتبها المستخدم؛ لا قيمة مفترضة لأي رقم.
-            'phone_label': forms.TextInput(attrs={'placeholder': 'اكتب صفة صاحب الرقم (اختياري)'}),
-            'phone_alt1_label': forms.TextInput(attrs={'placeholder': 'اكتب صفة صاحب الرقم (اختياري)'}),
-            'phone_alt2_label': forms.TextInput(attrs={'placeholder': 'اكتب صفة صاحب الرقم (اختياري)'}),
-
+            # صلة القرابة قائمة منسدلة تُبنى في __init__ (PHONE_RELATIONS)
             'notes': forms.TextInput(attrs={'placeholder': 'رقم ولي الأمر، ملاحظات... (اختياري)'}),
         }
 
@@ -121,6 +118,12 @@ class StudentForm(forms.ModelForm):
         )
         if year:
             self.initial['birth_date'] = year
+        for name in ('phone_label', 'phone_alt1_label', 'phone_alt2_label'):
+            current = getattr(self.instance, name, '') or ''
+            choices = [('', '— صلة القرابة —')] + [(r, r) for r in PHONE_RELATIONS]
+            if current and current not in PHONE_RELATIONS:
+                choices.append((current, current))       # صفة قديمة: تبقى ظاهرة حتى تُغيَّر
+            self.fields[name].widget = forms.Select(choices=choices)
 
     def clean(self):
         cleaned = super().clean()
@@ -130,6 +133,10 @@ class StudentForm(forms.ModelForm):
             for field in ('phone_label', 'phone_alt1_label', 'phone_alt2_label'):
                 if self.add_prefix(field) not in self.data:
                     cleaned[field] = getattr(self.instance, field)
+        for field in ('phone_label', 'phone_alt1_label', 'phone_alt2_label'):
+            current = getattr(self.instance, field, '') or ''
+            if not relation_allowed(cleaned.get(field) or '', current):
+                self.add_error(field, PHONE_RELATION_ERROR)
         return cleaned
 
     def clean_birth_date(self):

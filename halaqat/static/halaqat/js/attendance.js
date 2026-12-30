@@ -69,12 +69,15 @@ document.addEventListener('DOMContentLoaded', function () {
       }
       row.classList.remove('unrecorded-row');
 
-      // في صفحة الغائبين: إن تغيّرت حالة طالب من "غائب/إذن" لحالة أخرى، أخفِ صفه تلقائياً
+      // في صفحة الغائبين: يبقى الصف ظاهراً (ليمكن تصحيح الضغطة الخاطئة) وتُحدَّث الأعداد العلوية
       if (row.classList.contains('resolvable-row')) {
-        const originalStatus = row.dataset.originalStatus;
-        if (status !== originalStatus) {
-          row.classList.add('resolved');
-          setTimeout(() => row.remove(), 450);
+        const previous = row.dataset.originalStatus;
+        if (status !== previous) {
+          [[previous, -1], [status, 1]].forEach(([name, delta]) => {
+            const chip = document.querySelector(`.summary-chip.${name} .n`);
+            if (chip) chip.textContent = Math.max(0, (parseInt(chip.textContent, 10) || 0) + delta);
+          });
+          row.dataset.originalStatus = status;
         }
       }
     }).catch((err) => {

@@ -10,7 +10,7 @@ from django.core import signing
 from django.core.cache import cache
 from django.db import transaction
 
-from .models import Student, StudentExtraPhone
+from .models import PHONE_RELATION_ERROR, Student, StudentExtraPhone, relation_allowed
 from .telegram_utils import queue_telegram_line
 from .whatsapp_utils import wa_number
 
@@ -29,11 +29,13 @@ def _label(entry):
     return entry['label'] or 'الصفة غير محددة'
 
 
-def _clean_number_and_label(params, entries, ignore_key=None):
+def _clean_number_and_label(params, entries, ignore_key=None, current_label=''):
     number = str(params.get('number') or '').strip()
     label = str(params.get('label') or '').strip()
     if len(number) > 20 or len(label) > 40 or not wa_number(number):
         raise ValueError('أدخل رقماً صحيحاً وصفة لا تزيد عن 40 حرفاً.')
+    if not relation_allowed(label, current_label):
+        raise ValueError(PHONE_RELATION_ERROR)
     if any(e['key'] != ignore_key and wa_number(e['number']) == wa_number(number) for e in entries):
         raise ValueError('هذا الرقم موجود لهذا الطالب بالفعل.')
     return number, label
@@ -77,7 +79,8 @@ def build_preview(student, user_pk, params):
         if action == 'delete':
             description = f'حذف الرقم {entry["number"]} ({_label(entry)})'
         elif action == 'edit':
-            number, label = _clean_number_and_label(params, entries, ignore_key=key)
+            number, label = _clean_number_and_label(params, entries, ignore_key=key,
+                                                    current_label=entry['label'])
             data.update(number=number, label=label)
             description = (f'تعديل {entry["number"]} ({_label(entry)}) '
                            f'إلى {number} ({label or "الصفة غير محددة"})')

@@ -25,7 +25,7 @@ class NavigationTests(TestCase):
         ctx, html = self.ctx(self.admin)
         self.assertEqual(keys(ctx['nav_main']), ['home', 'recitation', 'absentees', 'sabr', 'stats'])
         self.assertEqual([i['label'] for i in ctx['nav_main']],
-                         ['الرئيسية', 'التسميع', 'الغائبون', 'السبر', 'الإحصائيات'])
+                         ['الرئيسية', 'اليومية', 'الغائبون', 'السبر', 'الإحصائيات'])
         titles = [g['title'] for g in ctx['nav_groups']]
         self.assertEqual(titles, ['الطلاب والأساتذة', 'الأنشطة', 'الإدارة', 'المطوّر', 'مساعدة'])
         dev = next(g for g in ctx['nav_groups'] if g['title'] == 'المطوّر')
@@ -71,7 +71,7 @@ class NavigationTests(TestCase):
     def test_active_tab_is_marked(self):
         self.client.force_login(self.admin)
         html = self.client.get(reverse('recitation_page')).content.decode()
-        self.assertRegex(html, r'class="active"[^>]*><span class="ic">🎙</span> التسميع')
+        self.assertRegex(html, r'class="active"[^>]*><span class="ic">📅</span> اليومية')
 
     def test_subtab_groups_declared_on_admin_and_developer_pages(self):
         self.client.force_login(self.admin)

@@ -607,13 +607,13 @@ class StudentPhonesApiTests(ApiCase):
         self.assertEqual(self.call('teacher', 'GET', f'students/{self.u["s2"].pk}/phones/').status_code, 403)
 
     def test_add_extra_phone_needs_confirm_then_saves(self):
-        r = self.preview('admin', {'action': 'add', 'number': '0955111222', 'label': 'الأم'})
+        r = self.preview('admin', {'action': 'add', 'number': '0955111222', 'label': 'والدة'})
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(Student.objects.get(pk=self.sid).extra_phones.count(), 0)     # المعاينة لا تحفظ
         token = r.json()['token']
         done = self.call('admin', 'POST', f'students/{self.sid}/phones/confirm/', {'token': token})
         self.assertEqual(done.status_code, 200, done.content)
-        self.assertEqual([p['label'] for p in done.json()['phones']], ['الأب', 'الأم'])
+        self.assertEqual([p['label'] for p in done.json()['phones']], ['الأب', 'والدة'])
         again = self.call('admin', 'POST', f'students/{self.sid}/phones/confirm/', {'token': token})
         self.assertEqual(again.status_code, 409)                                        # لا إعادة تأكيد
 
@@ -637,7 +637,7 @@ class StudentPhonesApiTests(ApiCase):
         self.assertEqual(other.status_code, 400)
 
     def test_teacher_edits_own_students_only(self):
-        ok = self.preview('teacher', {'action': 'edit', 'key': 'primary', 'number': '0942999888', 'label': 'الجد'})
+        ok = self.preview('teacher', {'action': 'edit', 'key': 'primary', 'number': '0942999888', 'label': 'جد'})
         self.assertEqual(ok.status_code, 200, ok.content)
         self.assertEqual(self.preview('teacher', {'action': 'add', 'number': '0955111222'},
                                       sid=self.u['s2'].pk).status_code, 403)

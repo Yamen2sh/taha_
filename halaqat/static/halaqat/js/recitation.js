@@ -191,6 +191,12 @@
     refresh();
   });
 
+  /* النقرات والردّات */
+  document.querySelectorAll('.rc-step-count').forEach(btn => btn.addEventListener('click', () => {
+    const input = $(btn.dataset.for);
+    input.value = Math.max(0, Math.min(999, (parseInt(input.value, 10) || 0) + parseInt(btn.dataset.step, 10)));
+  }));
+
   $('rc-continue').addEventListener('click', () => {
     const nxt = nextPageAfterLast();
     if (!nxt) return;
@@ -347,6 +353,8 @@
       fillSurahPages();
     }
     $('rc-notes').value = '';
+    $('rc-naqarat').value = 0;
+    $('rc-raddat').value = 0;
     $('rc-date').value = PAGE_DATE;
     segSet($('rc-kind'), 'new');
     segSet($('rc-grade'), '');
@@ -366,7 +374,7 @@
     refresh();
   }
 
-  /* واجهة النوع: السرد للحفظ والمراجعة، والقيد على «حفظ جديد» فقط */
+  /* واجهة النوع: السرد للمراجعة فقط، وقيد الصفحات على «حفظ جديد» فقط */
   function updateKindUI() {
     const kind = (segGet($('rc-kind')) || 'new');
     const first = firstUnrecited();
@@ -377,7 +385,10 @@
       el.min = isNew ? first : 1;
       if (isNew && el.value && parseInt(el.value, 10) < first) el.value = first;
     });
-    if ($('rc-partner-row')) $('rc-partner-row').hidden = (kind === 'reading');
+    // السرد للمراجعة فقط (ويبقى ظاهراً لسجل سرد قديم من نوع آخر أثناء تعديله)
+    const old = editingId && cur && cur.history.find(x => x.id === editingId);
+    const legacy = !!(old && old.partner_id && old.kind === kind);
+    if ($('rc-partner-row')) $('rc-partner-row').hidden = kind !== 'review' && !legacy;
     const hint = $('rc-new-hint');
     if (hint) {
       hint.hidden = !isNew;
@@ -402,7 +413,7 @@
     $('rc-history').innerHTML = h.length ? h.map(x => `
       <div class="rc-h" data-id="${x.id}">
         <div class="rc-h-main"><b>${esc(fmtItem(x))}</b> <span class="rc-h-n">${x.pages ? x.pages + ' صفحة' : (x.ayahs + ' آية')}</span></div>
-        <div class="rc-h-meta">${esc(x.date_display)} · ${agoText(x.days_ago)} · ${esc(x.kind_display)}${x.grade_display ? ' · ' + esc(x.grade_display) : ''}${x.partner_name ? ' · 🗣 ' + (x.partner_role === 'listener' ? 'سرد له ' : 'سرد مع ') + esc(x.partner_name) : ''}</div>
+        <div class="rc-h-meta">${esc(x.date_display)} · ${agoText(x.days_ago)} · ${esc(x.kind_display)}${x.grade_display ? ' · ' + esc(x.grade_display) : ''}${x.partner_role === 'listener' ? '' : ' · نقرات ' + (x.naqarat || 0) + ' · ردّات ' + (x.raddat || 0)}${x.partner_name ? ' · 🗣 ' + (x.partner_role === 'listener' ? 'سرد له ' : 'سرد مع ') + esc(x.partner_name) : ''}</div>
         ${x.notes ? `<div class="rc-h-notes">${esc(x.notes)}</div>` : ''}
         <div class="rc-h-actions">
           <button type="button" class="qs-btn" data-edit="${x.id}">✏️ تعديل</button>
@@ -438,6 +449,8 @@
     if (sel) sel.value = x.partner_id || '';
     updateKindUI();
     $('rc-notes').value = x.notes || '';
+    $('rc-naqarat').value = x.naqarat || 0;
+    $('rc-raddat').value = x.raddat || 0;
     $('rc-date').value = x.date;
     refresh();
     $('rc-sheet')?.scrollTo?.({top: 0, behavior: 'smooth'});
@@ -476,13 +489,16 @@
       mode: r.mode,
       from_page: r.from,
       to_page: r.to,
+      naqarat: $('rc-naqarat').value || 0,
+      raddat: $('rc-raddat').value || 0,
       ctx_date: PAGE_DATE,
     };
-    // السرد مع طالب آخر (لا يُرسل في وضع «قراءة على الحاضر»)
-    if (body.kind !== 'reading') {
-      const p = $('rc-partner') && $('rc-partner').value;
-      if (p || editingId) body.partner_id = p || '';   // فارغ عند التعديل = إزالة الزميل
-    }
+    // السرد مع طالب آخر: الخانة الظاهرة فقط تُرسَل؛ وعند إخفائها أثناء التعديل يُزال الزميل
+    const shown = $('rc-partner-row') && !$('rc-partner-row').hidden;
+    const p = shown ? $('rc-partner').value : '';
+    if (p || editingId) body.partner_id = p;
+    const old = editingId && cur.history.find(x => x.id === editingId);
+    if (old && old.partner_id && !p && !confirm('سيُلغى السرد ويُحذف سجل الطالب الآخر. متابعة؟')) return;
     if (!editingId) body.client_uid = (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
     if (r.mode === 'surah') body.surah = r.surah;
     if (r.mode === 'pages' && fraction && r.from === r.to) body.fraction = fraction;
@@ -497,7 +513,8 @@
       if (runs.length > 1) {
         for (let i = 0; i < runs.length; i++) {
           data = await api(urlOf(U.add, cur.student.id),
-            Object.assign({}, body, {from_page: runs[i][0], to_page: runs[i][1], client_uid: body.client_uid + '-' + i}));
+            Object.assign({}, body, {from_page: runs[i][0], to_page: runs[i][1], client_uid: body.client_uid + '-' + i},
+              i ? {naqarat: 0, raddat: 0} : {}));      // العدّاد للجلسة كلها: يُسجَّل مرة واحدة
         }
       } else {
         data = await api(urlOf(editingId ? U.update : U.add, editingId || cur.student.id), body);

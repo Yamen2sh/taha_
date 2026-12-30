@@ -77,7 +77,7 @@ class PhoneLabelFormTests(PhonePageTestBase):
         data.update(extra)
         return data
 
-    def test_add_and_edit_forms_show_three_empty_free_text_fields(self):
+    def test_add_and_edit_forms_show_three_relation_lists(self):
         for url in (reverse('admin_panel'), reverse('edit_student', args=[self.student.pk])):
             with self.subTest(url=url):
                 response = self.client.get(url)
@@ -92,23 +92,23 @@ class PhoneLabelFormTests(PhonePageTestBase):
 
     def test_create_and_edit_save_custom_labels_and_show_them(self):
         payload = self._payload(name='طالب جديد', submit_student='1',
-                                phone_label='العم', phone_alt1_label='الجدة',
-                                phone_alt2_label='ولي آخر')
+                                phone_label='عم', phone_alt1_label='جد',
+                                phone_alt2_label='أخ')
         response = self.client.post(reverse('admin_panel'), payload)
         self.assertEqual(response.status_code, 302)
         student = Student.objects.get(name='طالب جديد')
         self.assertEqual([student.phone_label, student.phone_alt1_label, student.phone_alt2_label],
-                         ['العم', 'الجدة', 'ولي آخر'])
-        payload.update(phone_label='الخال', phone_alt1_label='', phone_alt2_label='أخت الطالب')
+                         ['عم', 'جد', 'أخ'])
+        payload.update(phone_label='خال', phone_alt1_label='', phone_alt2_label='أخت')
         response = self.client.post(reverse('edit_student', args=[student.pk]), payload)
         self.assertEqual(response.status_code, 302)
         student.refresh_from_db()
         self.assertEqual([student.phone_label, student.phone_alt1_label, student.phone_alt2_label],
-                         ['الخال', '', 'أخت الطالب'])
+                         ['خال', '', 'أخت'])
         for url in (reverse('student_profile', args=[student.pk]), reverse('phones_page')):
             response = self.client.get(url)
-            self.assertContains(response, 'الخال')
-            self.assertContains(response, 'أخت الطالب')
+            self.assertContains(response, '>خال<')
+            self.assertContains(response, '>أخت<')
             self.assertContains(response, 'الصفة غير محددة')
             self.assertContains(response, 'https://wa.me/963966666666')
 

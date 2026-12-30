@@ -13,7 +13,11 @@
       <form method="post">{% csrf_token %}
         <input type="hidden" name="action" value="edit"><input type="hidden" name="key" value="{{ entry.key }}">
         <label>الرقم <input type="text" name="number" dir="ltr" maxlength="20" value="{{ entry.number }}" required></label>
-        <label>الصفة <input type="text" name="label" maxlength="40" value="{{ entry.label }}"></label>
+        <label>صلة القرابة <select name="label">
+          <option value="">— غير محددة —</option>
+          {% for r in relations %}<option {% if r == entry.label %}selected{% endif %}>{{ r }}</option>{% endfor %}
+          {% if entry.label and entry.label not in relations %}<option selected>{{ entry.label }}</option>{% endif %}
+        </select></label>
         <button type="submit" name="preview">معاينة التعديل</button>
       </form>
     </details>
@@ -34,7 +38,7 @@
     <form method="post">{% csrf_token %}
       <input type="hidden" name="action" value="add">
       <div class="field"><label for="number">الرقم مع رمز الدولة</label><input id="number" type="text" name="number" dir="ltr" maxlength="20" placeholder="9639xxxxxxxx" required></div>
-      <div class="field"><label for="label">صفة صاحب الرقم (اختياري)</label><input id="label" type="text" name="label" maxlength="40"></div>
+      <div class="field"><label for="label">صلة القرابة (اختياري)</label><select id="label" name="label"><option value="">— غير محددة —</option>{% for r in relations %}<option>{{ r }}</option>{% endfor %}</select></div>
       <div class="field"><label for="priority">الأولوية (1 للرقم الأساسي)</label><input id="priority" type="number" name="priority" min="1" max="{{ entries|length|add:1 }}" value="{{ entries|length|add:1 }}" required></div>
       <button type="submit" name="preview" class="btn-primary">معاينة الإضافة</button>
     </form>

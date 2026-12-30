@@ -308,8 +308,8 @@ class CirclesOverviewSubstituteTests(_NoWarmup, TestCase):
         circle = Circle.objects.create(name='حلقة', teacher=main, substitute_teacher=sub, substitute_date=today)
         student = Student.objects.create(name='طالب', circle=circle)
         Attendance.objects.create(student=student, date=today, status='present')
-        # الأستاذ الأساسي لم يُسجَّل له شيء، والبديل سُجِّل: الحلقة مكتملة
-        TeacherAttendance.objects.create(teacher=sub, circle=circle, date=today, status='present')
+        # الحلقة تبقى باسم أستاذها الأساسي حتى مع وجود بديل، فهو من يُسجَّل حضوره
+        TeacherAttendance.objects.create(teacher=main, circle=circle, date=today, status='present')
         cache_utils.invalidate_all()
         card = views._circles_overview()['circle_cards'][0]
         self.assertEqual(card['card_status'], 'complete')

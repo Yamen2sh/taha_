@@ -30,7 +30,7 @@
     <h2>{{ circle.name }}</h2>
     <div class="teacher">
       {% if day_teacher %}الأستاذ <a {% if not is_teacher_account or day_teacher.id == own_teacher_id %}href="{% url 'teacher_profile' day_teacher.id %}"{% endif %} class="student-link">{{ day_teacher.name }}</a>
-        {% if day_teacher_is_substitute %}<span class="mini-tag temp" title="أستاذ بديل في يوم الربط فقط">بديل اليوم</span>{% endif %}
+        {% if substitute_note %}<span class="mini-tag temp" title="الحلقة متاحة لحسابه في هذا اليوم">⏱ بديل: {{ substitute_note.name }}</span>{% endif %}
       {% else %}لا يوجد أستاذ محدد{% endif %}
       {% if attendance_rate_30d is not None %} · نسبة الحضور (30 يوم): {{ attendance_rate_30d }}%{% endif %}
     </div>
@@ -63,7 +63,7 @@
       <div class="avatar teacher-avatar">👨‍🏫</div>
       <div>
         <a {% if not is_teacher_account or day_teacher.id == own_teacher_id %}href="{% url 'teacher_profile' day_teacher.id %}"{% endif %} class="student-link">{{ day_teacher.name }}</a>
-        <span class="role-tag">{% if day_teacher_is_substitute %}أستاذ بديل (يوم الربط){% else %}الأستاذ المسؤول{% endif %}</span>
+        <span class="role-tag">الأستاذ المسؤول</span>
       </div>
     </div>
     <div class="tristate">
@@ -90,7 +90,7 @@
     <div class="student-name">
       <div class="avatar">{{ row.student.name|first }}</div>
       <div class="name-col">
-        <div class="name-line"><a href="{% url 'student_profile' row.student.id %}" class="student-link">{{ row.student.name }}</a><button type="button" class="qs-btn" onclick="openQuickStats({{ row.student.id }})" title="إحصائيات آخر 4 أسابيع">📊</button></div>
+        <div class="name-line"><a href="{% url 'student_profile' row.student.id %}" class="student-link">{{ row.student.name }}</a><button type="button" class="qs-btn" onclick="openQuickStats({{ row.student.id }})" title="إحصائيات آخر 4 أسابيع">📊</button>{% if not is_viewer %}<button type="button" class="qs-btn" data-phones="{{ row.student.id }}" title="أرقام الطالب">📞</button><button type="button" class="qs-btn" data-daily="{{ row.student.id }}" data-date="{{ selected_date|date:'Y-m-d' }}" title="التقرير اليومي">🖼</button>{% endif %}</div>
         {% include "halaqat/_history_strip.html" with hist=row.history %}
       </div>
     </div>
@@ -116,5 +116,5 @@
 </div>
 {% endif %}
 
-<script src="{% static 'halaqat/js/attendance.js' %}?v=4"></script>
+<script src="{% static 'halaqat/js/attendance.js' %}?v=6"></script>
 {% endblock %}
