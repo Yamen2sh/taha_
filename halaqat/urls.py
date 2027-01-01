@@ -1,6 +1,6 @@
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
-from . import api_docs, app_api, broadcast, group_views, student_tools, teacher_api, views
+from . import api_docs, app_api, broadcast, group_views, note_views, student_tools, teacher_api, views
 from .auth_views import LoginView
 
 urlpatterns = [
@@ -95,6 +95,10 @@ urlpatterns = [
 
     # ── أرقام الطلاب: جهات اتصال + استيراد/تصدير Excel ──
     path('admin-panel/phones/', views.phones_page, name='phones_page'),
+    path('student-notes/add/', note_views.add, name='student_note_add'),
+    path('student-notes/<int:note_id>/update/', note_views.update, name='student_note_update'),
+    path('student-notes/<int:note_id>/delete/', note_views.delete, name='student_note_delete'),
+
     path('admin-panel/whatsapp/group/', broadcast.preview, name='whatsapp_group_preview'),
     path('admin-panel/whatsapp/group/send/', broadcast.confirm, name='whatsapp_group_confirm'),
     path('admin-panel/phones/groups/', group_views.group_settings, name='whatsapp_group_settings'),

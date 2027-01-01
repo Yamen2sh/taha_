@@ -1,7 +1,7 @@
 {% extends "halaqat/base.html" %}
 {% load static %}
 {% block title %}الرئيسية — مسجد طه{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'halaqat/css/dashboard.css' %}?v=1">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'halaqat/css/dashboard.css' %}?v=2">{% endblock %}
 {% block content %}
 <header class="dash-header">
   <div><span class="dash-eyebrow">مسجد طه · لوحة المتابعة</span><h1>{% if is_teacher_account %}نظرة على {{ my.circles }}{% else %}نظرة على الحلقات{% endif %}</h1>
@@ -13,6 +13,28 @@
       <button type="submit">عرض</button>{% if selected_date != today %}<a href="{% url 'home' %}">اليوم</a>{% endif %}</div>
   </form>
 </header>
+
+
+{% if messages %}<div class="dash-note-messages" role="status">{% for message in messages %}<p>{{ message }}</p>{% endfor %}</div>{% endif %}
+<section class="dash-panel dash-notes" id="student-notes" aria-labelledby="notes-title">
+  <div class="dash-section-title"><div><span>متابعة الطلاب</span><h2 id="notes-title">ملاحظات الطلاب</h2></div><span>{{ notes_page.paginator.count }} ملاحظة</span></div>
+  <p class="dash-helper">تُرتّب حسب تاريخ الإضافة، ويظهر حساب آخر محرر. {% if is_teacher_account %}ترى طلاب حلقاتك، ويمكنك تعديل ملاحظاتك فقط.{% endif %}</p>
+  <details class="dash-note-add"><summary>＋ إضافة ملاحظة</summary>
+    <form method="post" action="{% url 'student_note_add' %}">{% csrf_token %}
+      <label>الطالب <select name="student_id" required><option value="">اختر الطالب</option>{% for student in note_students %}<option value="{{ student.id }}">{{ student.name }}{% if student.circle %} — {{ student.circle.name }}{% endif %}</option>{% endfor %}</select></label>
+      <label>نص الملاحظة <textarea name="text" maxlength="4000" rows="3" required></textarea></label>
+      <button type="submit">حفظ الملاحظة</button>
+    </form>
+  </details>
+  <div class="dash-note-table-wrap"><table class="dash-note-table"><thead><tr><th>الطالب</th><th>الملاحظة</th><th>تاريخ الإضافة</th><th>الحساب المحرر</th><th>الإجراءات</th></tr></thead>
+    <tbody>{% for note in notes_page %}<tr>
+      <td><a href="{% url 'student_profile' note.student_id %}">{{ note.student.name }}</a>{% if note.student.circle %}<small>{{ note.student.circle.name }}</small>{% endif %}</td>
+      <td class="dash-note-text">{{ note.text|linebreaksbr }}</td><td>{{ note.created_at|date:'Y-m-d H:i' }}</td><td>{{ note.editor_username }}</td>
+      <td>{% if note.user_can_edit %}<details><summary>تعديل</summary><form method="post" action="{% url 'student_note_update' note.id %}">{% csrf_token %}<label>نص الملاحظة<textarea name="text" maxlength="4000" rows="3" required>{{ note.text }}</textarea></label><button type="submit">حفظ</button></form></details>
+        <form method="post" action="{% url 'student_note_delete' note.id %}" onsubmit="return confirm('هل تريد حذف هذه الملاحظة؟');">{% csrf_token %}<button type="submit">حذف</button></form>{% else %}—{% endif %}</td>
+    </tr>{% empty %}<tr><td colspan="5">لا توجد ملاحظات بعد.</td></tr>{% endfor %}</tbody></table></div>
+  {% if notes_page.has_other_pages %}<nav class="dash-note-pages" aria-label="صفحات الملاحظات">{% if notes_page.has_previous %}<a href="?date={{ selected_date|date:'Y-m-d' }}&amp;notes_page={{ notes_page.previous_page_number }}#student-notes">الأحدث</a>{% endif %}<span>صفحة {{ notes_page.number }} من {{ notes_page.paginator.num_pages }}</span>{% if notes_page.has_next %}<a href="?date={{ selected_date|date:'Y-m-d' }}&amp;notes_page={{ notes_page.next_page_number }}#student-notes">الأقدم</a>{% endif %}</nav>{% endif %}
+</section>
 
 <section aria-labelledby="overview-title" class="dash-section">
   <div class="dash-section-title"><div><span>نظرة سريعة</span><h2 id="overview-title">الأرقام في لمحة</h2></div>

@@ -124,6 +124,15 @@ def home(request):
         'new_count': recent.count(), 'show_all_new': show_all_new,
         'waiting_count': waiting_count,
     }
+    from django.core.paginator import Paginator
+    from . import student_notes
+    notes_page = Paginator(student_notes.visible_notes(request.user), 25).get_page(request.GET.get('notes_page'))
+    for note in notes_page:
+        note.user_can_edit = student_notes.can_edit(request.user, note)
+    context['notes_page'] = notes_page
+    # القائمة في الصفحة الرئيسية للطلاب المنتظمين؛ تبقى الملاحظات السابقة محفوظة.
+    note_students = student_notes.accessible_students(request.user).in_circles().filter(waiting_since__isnull=True)
+    context['note_students'] = note_students.select_related('circle').order_by('name', 'id')
     return render(request, 'halaqat/home.html', context)
 
 

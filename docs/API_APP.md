@@ -10,6 +10,8 @@
 4. الردّ دائماً `{"ok":true,…}` أو `{"ok":false,"error":"نص عربي"}` مع رمز HTTP (400 بيانات، 401 توكن، 403 صلاحية/نطاق، 404، 409 تعارض، 429 كثرة محاولات).
 5. التواريخ `YYYY-MM-DD`، وسنة الميلاد رقم. ملفات التصدير تُرجع CSV/PDF مع `Content-Disposition`.
 
+6. ملاحظات الطلاب: تفاصيل الحقول والصلاحيات في [`STUDENT_NOTES_API.md`](STUDENT_NOTES_API.md).
+
 ## الأدوار
 
 | الدور | المعرّف | ما يستطيعه |
@@ -27,6 +29,8 @@
 | `circles.read` | عرض الحلقات وطلابها وحضور اليوم | ✅ | ✅ | ✅ | ✅ | — |
 | `attendance.write` | تسجيل حضور الطلاب والأستاذ | ✅ | ✅ | ✅ | ✅ | — |
 | `students.read` | البحث عن الطلاب وعرض ملف الطالب | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `student_notes.read` | عرض ملاحظات الطلاب ضمن النطاق | ✅ | ✅ | ✅ | ✅ | — |
+| `student_notes.write` | إضافة ملاحظات الطلاب وتعديل وحذف المسموح منها | ✅ | ✅ | ✅ | ✅ | — |
 | `students.contacts` | رؤية أرقام هواتف الطلاب | ✅ | ✅ | ✅ | ✅ | — |
 | `students.edit` | تعديل بيانات الطالب (الأستاذ: طلاب حلقته، دون نقله) | ✅ | ✅ | ✅ | ✅ | — |
 | `recitation.write` | تسجيل التسميع وتعديله وحذفه | ✅ | ✅ | ✅ | ✅ | — |
@@ -70,14 +74,22 @@
 | POST | `/api/app/v1/circles/{circle_id}/attendance/` | `attendance.write` | حفظ حضور طلاب الحلقة أو أستاذها |
 | GET | `/api/app/v1/circles/{circle_id}/stats/` | `stats.read` | إحصاءات حلقة في فترة |
 | GET | `/api/app/v1/absentees/` | `absentees.read` | الغائبون والمتأخرون والمستأذنون في يوم |
+| POST | `/api/app/v1/absentees/update/` | `attendance.write` | تعديل حالة طالب من قائمة الغائبين |
 
 ### الطلاب
 
 | الطريقة | المسار | القدرة | الوصف |
 |---|---|---|---|
+| GET | `/api/app/v1/students/{student_id}/daily-report/` | `students.read` | تقرير الإنجاز اليومي: الحضور والتسميع والسبر |
+| GET | `/api/app/v1/students/{student_id}/daily-report.png` | `students.read` | صورة تقرير الإنجاز اليومي (PNG) |
+| GET | `/api/app/v1/phone-relations/` | أي حساب | خيارات صلة القرابة لأرقام الطلاب |
 | GET | `/api/app/v1/students/` | `students.read` | بحث وقائمة الطلاب |
 | GET | `/api/app/v1/students/{student_id}/` | `students.read` | ملف الطالب: حضوره ونسبه وتسميعه وسبره |
 | POST | `/api/app/v1/students/{student_id}/update/` | `students.edit` | تعديل بيانات الطالب |
+| GET | `/api/app/v1/students/{student_id}/phones/` | `students.contacts` | أرقام الطالب كلها بترتيب أولوياتها (الأساسي والاحتياطي والإضافية) |
+| POST | `/api/app/v1/students/{student_id}/phones/preview/` | `students.edit` | معاينة تغيير في أرقام الطالب (إضافة/تعديل/حذف/ترتيب) — لا يُحفظ شيء |
+| POST | `/api/app/v1/students/{student_id}/phones/confirm/` | `students.edit` | تأكيد تغيير أرقام عُرضت معاينته ⇒ حفظ + إشعار تلغرام |
+| POST | `/api/app/v1/students/phones/import/` | `phones.manage` | استيراد أرقام الطلاب من ملف Excel (الصادر من صفحة أرقام الطلاب) |
 
 ### التسميع
 
@@ -141,8 +153,10 @@
 
 | الطريقة | المسار | القدرة | الوصف |
 |---|---|---|---|
-| POST | `/api/app/v1/assistant/ask/` | `assistant.use` | سؤال بالعربية ⇒ جدول إحصائي |
-| POST | `/api/app/v1/assistant/run/` | `assistant.use` | تنفيذ مواصفة جاهزة (البناء اليدوي) |
+| POST | `/api/app/v1/assistant/ask/` | `assistant.use` | سؤال بالعربية ⇒ جدول أو رقم أو رسم أو جواب نصي (أو سؤال توضيح) |
+| POST | `/api/app/v1/assistant/run/` | `assistant.use` | تنفيذ مواصفة جاهزة (البناء اليدوي أو إعادة تشغيل من السجلّ) بلا ذكاء اصطناعي |
+| GET | `/api/app/v1/assistant/entities/` | `assistant.use` | كتالوج الكيانات والحقول والفترات التي يفهمها المساعد |
+| GET | `/api/app/v1/assistant/failures/` | `assistant.use` | الأسئلة التي لم يُجِب عنها المساعد (آخر 90 يوماً) مرتّبة بالتكرار |
 | GET | `/api/app/v1/assistant/meta/` | `assistant.use` | حقول الفلاتر والعمليات والمقاييس المتاحة للبناء اليدوي |
 
 ### الحسابات (المطوّر)
@@ -168,6 +182,9 @@
 | POST | `/api/app/v1/developer/ai/save/` | `developer.tools` | حفظ إعدادات المساعد (البرومت) |
 | POST | `/api/app/v1/developer/ai/test/` | `developer.tools` | اختبار اتصال الذكاء الاصطناعي |
 | POST | `/api/app/v1/developer/backup/telegram/` | `backup.send` | إرسال نسخة احتياطية إلى تلغرام |
+| POST | `/api/app/v1/developer/import/excel/` | `developer.tools` | استيراد نسخة Excel كاملة (الصادرة عن النظام) بوضع دمج أو استبدال |
+| GET | `/api/app/v1/developer/sqlite/export/` | `developer.tools` | تنزيل نسخة SQLite كاملة من كل البيانات (ملف .sqlite3) |
+| POST | `/api/app/v1/developer/sqlite/import/` | `developer.tools` | استيراد ملف SQLite باستبدال الجداول الموجودة فيه (ذرّياً) |
 
 ### الدورات
 
@@ -195,6 +212,8 @@
 | POST | `/api/app/v1/whatsapp/groups/general/` | `phones.manage` | حفظ رابط المجموعة العامة (يُتحقق من صيغته) |
 | POST | `/api/app/v1/whatsapp/groups/check/` | `phones.manage` | فحص عضوية مجموعة (أو كل المجموعات) عبر WAHA مع سبب الفشل بدقة إن تعذّر |
 | GET | `/api/app/v1/whatsapp/groups/status/` | `phones.manage` | حالة عضوية كل طالب في مجموعة حلقته والعامة (من آخر فحص) |
+| POST | `/api/app/v1/whatsapp/absent/preview/` | `phones.manage` | معاينة رسائل الغياب: من سيُرسَل إليه وبأي نص — لا يُرسل شيء |
+| POST | `/api/app/v1/whatsapp/absent/confirm/` | `phones.manage` | تأكيد المستلمين وبدء الإرسال الفعلي (خيط خلفي، رسالة واحدة في كل مرة) |
 
 ### التصدير
 
@@ -203,3 +222,12 @@
 | GET | `/api/app/v1/exports/attendance.csv` | `circles.read` | تصدير حضور يوم (CSV) لكل الحلقات أو حلقة |
 | GET | `/api/app/v1/exports/course-attendance.csv` | `courses.read` | تصدير حضور دورة (CSV) |
 | GET | `/api/app/v1/exports/stats.pdf` | `stats.read` | تقرير الإحصائيات (PDF) بنفس فلاتر صفحة الإحصائيات |
+
+### ملاحظات الطلاب
+
+| الطريقة | المسار | القدرة | الوصف |
+|---|---|---|---|
+| GET | `/api/app/v1/student-notes/` | `student_notes.read` | ملاحظات الطلاب من الأحدث إضافةً |
+| POST | `/api/app/v1/student-notes/add/` | `student_notes.write` | إضافة ملاحظة لطالب |
+| POST | `/api/app/v1/student-notes/{note_id}/update/` | `student_notes.write` | تعديل ملاحظة |
+| POST | `/api/app/v1/student-notes/{note_id}/delete/` | `student_notes.write` | حذف ملاحظة |

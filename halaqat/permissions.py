@@ -35,6 +35,8 @@ CAPABILITIES = {
     'circles.read': 'عرض الحلقات وطلابها وحضور اليوم',
     'attendance.write': 'تسجيل حضور الطلاب والأستاذ',
     'students.read': 'البحث عن الطلاب وعرض ملف الطالب',
+    'student_notes.read': 'عرض ملاحظات الطلاب ضمن النطاق',
+    'student_notes.write': 'إضافة ملاحظات الطلاب وتعديل وحذف المسموح منها',
     'students.contacts': 'رؤية أرقام هواتف الطلاب',
     'students.edit': 'تعديل بيانات الطالب (الأستاذ: طلاب حلقته، دون نقله)',
     'recitation.write': 'تسجيل التسميع وتعديله وحذفه',
@@ -64,6 +66,7 @@ CAPABILITIES = {
 
 _TEACHER_CAPS = frozenset({
     'circles.read', 'attendance.write', 'students.read', 'students.contacts', 'students.edit',
+    'student_notes.read', 'student_notes.write',
     'recitation.write', 'sabr.read', 'stats.read', 'absentees.read', 'courses.read', 'courses.attendance',
     'teachers.read',
 })

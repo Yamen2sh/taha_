@@ -23,6 +23,8 @@ import re
 from functools import wraps
 
 from django.contrib.auth import authenticate as django_authenticate
+from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -30,7 +32,7 @@ from django.urls import path
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from . import cache_utils, daily_report, permissions as P, roles, throttle, views
+from . import cache_utils, daily_report, permissions as P, roles, student_notes, throttle, views
 from . import teacher_api as T
 from .forms import CircleForm, CourseForm, StudentForm, TeacherForm
 from django.contrib.auth.models import User
@@ -1689,6 +1691,83 @@ def export_course_attendance(request, auth):
        tag='التصدير')
 def export_stats(request, auth):
     return call_view(views.export_stats_pdf, auth, query=request.GET.dict(), method='GET')
+
+
+# ══════════════════════════════════════════════════════════════
+#  ملاحظات الطلاب (تاريخ الإضافة ثابت، وآخر محرر مستقل عن المنشئ)
+# ══════════════════════════════════════════════════════════════
+
+_NOTE_TEXT_SCHEMA = {'type': 'object', 'required': ['text'], 'properties': {
+    'text': {'type': 'string', 'maxLength': 4000, 'description': 'نص الملاحظة غير فارغ'}}}
+
+
+def _note_for(user, note_id):
+    if note_id > 9223372036854775807:
+        return None
+    return student_notes.visible_notes(user).filter(pk=note_id).first()
+
+
+@route('GET', 'student-notes/', 'student_notes.read', 'ملاحظات الطلاب من الأحدث إضافةً',
+       params=[{'name': 'page', 'in': 'query', 'description': 'رقم الصفحة؛ 25 ملاحظة في الصفحة'},
+               {'name': 'student_id', 'in': 'query', 'description': 'تصفية اختيارية حسب الطالب'}],
+       tag='ملاحظات الطلاب', doc='الأستاذ يرى طلاب حلقاته فقط؛ ترتيب الملاحظات بتاريخ الإضافة لا آخر تعديل.')
+def student_notes_list(request, auth):
+    queryset = student_notes.visible_notes(auth.user)
+    raw = request.GET.get('student_id')
+    if raw:
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 18:
+            return _err('معرّف الطالب غير صالح.')
+        queryset = queryset.filter(student_id=int(raw))
+    page = Paginator(queryset, 25).get_page(request.GET.get('page'))
+    return _ok(notes=[student_notes.serialize(auth.user, note) for note in page],
+               page=page.number, pages=page.paginator.num_pages, total=page.paginator.count)
+
+
+@route('POST', 'student-notes/add/', 'student_notes.write', 'إضافة ملاحظة لطالب',
+       body={'type': 'object', 'required': ['student_id', 'text'], 'properties': {
+           'student_id': {'type': 'integer', 'minimum': 1},
+           'text': {'type': 'string', 'maxLength': 4000}}}, tag='ملاحظات الطلاب')
+def student_notes_add(request, auth):
+    data = _body(request)
+    raw = str(data.get('student_id') or '')
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 18:
+        return _err('معرّف الطالب غير صالح.')
+    student = student_notes.accessible_students(auth.user).filter(pk=int(raw)).first()
+    if student is None:
+        return _err('الطالب غير موجود أو خارج نطاقك.', status=404)
+    try:
+        note = student_notes.create_note(auth.user, student, data.get('text'))
+    except ValidationError as exc:
+        return _err(' '.join(exc.messages))
+    return _ok(note=student_notes.serialize(auth.user, note))
+
+
+@route('POST', 'student-notes/<int:note_id>/update/', 'student_notes.write', 'تعديل ملاحظة',
+       body=_NOTE_TEXT_SCHEMA, tag='ملاحظات الطلاب',
+       doc='الإدارة تعدّل الكل؛ الأستاذ يعدّل ما أنشأه فقط ضمن نطاقه. تاريخ الإضافة لا يتغير.')
+def student_notes_update(request, auth, note_id):
+    note = _note_for(auth.user, note_id)
+    if note is None:
+        return _err('الملاحظة غير موجودة أو خارج نطاقك.', status=404)
+    if not student_notes.can_edit(auth.user, note):
+        return _err('لا تستطيع تعديل هذه الملاحظة.', status=403)
+    try:
+        student_notes.update_note(auth.user, note, _body(request).get('text'))
+    except ValidationError as exc:
+        return _err(' '.join(exc.messages))
+    return _ok(note=student_notes.serialize(auth.user, note))
+
+
+@route('POST', 'student-notes/<int:note_id>/delete/', 'student_notes.write', 'حذف ملاحظة',
+       tag='ملاحظات الطلاب', doc='الإدارة تحذف الكل؛ الأستاذ يحذف ما أنشأه فقط ضمن نطاقه.')
+def student_notes_delete(request, auth, note_id):
+    note = _note_for(auth.user, note_id)
+    if note is None:
+        return _err('الملاحظة غير موجودة أو خارج نطاقك.', status=404)
+    if not student_notes.can_edit(auth.user, note):
+        return _err('لا تستطيع حذف هذه الملاحظة.', status=403)
+    note.delete()
+    return _ok()
 
 
 # ══════════════════════════════════════════════════════════════

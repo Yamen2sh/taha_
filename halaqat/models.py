@@ -1,5 +1,6 @@
 import datetime
 
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -902,3 +903,25 @@ class AISettings(models.Model):
         # وأي برومت خصّصه المطوّر يُحترم، ويُلحَق به فهرس الحقول تلقائياً إن لم يذكر {fields}.
         template = SYSTEM_PROMPT if is_stock_prompt(self.prompt) else self.prompt
         return _render_prompt(template, today, circle_names)
+
+
+class StudentNote(models.Model):
+    """ملاحظة مؤرخة؛ المنشئ ثابت لضبط صلاحية الأستاذ، والمحرر يتغير عند التعديل."""
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='followup_notes', verbose_name='الطالب')
+    text = models.TextField('نص الملاحظة', max_length=4000)
+    created_at = models.DateTimeField('تاريخ الإضافة', auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField('آخر تعديل', auto_now=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='created_student_notes', verbose_name='الحساب المنشئ')
+    edited_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='edited_student_notes', verbose_name='الحساب المحرر')
+    creator_username = models.CharField('اسم الحساب المنشئ', max_length=150)
+    editor_username = models.CharField('اسم الحساب المحرر', max_length=150)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        verbose_name = 'ملاحظة طالب'
+        verbose_name_plural = 'ملاحظات الطلاب'
+
+    def __str__(self):
+        return f'{self.student} — {self.created_at}'

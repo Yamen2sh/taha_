@@ -32,7 +32,7 @@ from django.db import connection, transaction
 from . import account_links, quran
 from .models import (
     Teacher, Circle, Student, Attendance, TeacherAttendance,
-    Course, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance, Sabr, Recitation,
+    Course, CourseAttendance, CourseTeacherAttendance, TeacherDailyAttendance, Sabr, Recitation, StudentNote,
 )
 
 _STATUS_MAP = {display: value for value, display in Attendance.STATUS_CHOICES}
@@ -214,6 +214,9 @@ def import_workbook(wb, mode='merge'):
 
     with transaction.atomic():
         if replace:
+            # ملفات Excel القديمة لا تحوي الملاحظات: حذف الطلاب سيمسحها بالتبعية.
+            if StudentNote.objects.exists():
+                raise ValueError('لا يمكن استبدال الطلاب من Excel مع وجود ملاحظات طلاب؛ استخدم نسخة SQLite لتجنّب فقد الملاحظات.')
             outside = (Student.objects.withdrawn() | Student.objects.filter(circle__isnull=True)
                        | Student.objects.filter(parked_at__isnull=False))
             if cols['state'] is None and outside.exists():
