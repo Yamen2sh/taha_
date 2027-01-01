@@ -117,7 +117,7 @@
         <tbody>
           {% for p in st.people %}
           <tr>
-            <td data-v="{{ p.name }}">{% if kind == "students" %}<a href="{% url 'student_profile' p.id %}" class="student-link">{{ p.name }}</a>{% else %}<a href="{% url 'teacher_profile' p.id %}" class="student-link">{{ p.name }}</a>{% endif %}
+            <td data-v="{{ p.name }}">{% if kind == "students" %}<a href="{% url 'student_profile' p.id %}" class="student-link">{{ p.name }}</a>{% else %}<a {% if not is_teacher_account or p.id == own_teacher_id %}href="{% url 'teacher_profile' p.id %}"{% endif %} class="student-link">{{ p.name }}</a>{% endif %}
                 {% if p.sub %}<div class="absence-stats"><span>{{ p.sub }}</span></div>{% endif %}</td>
             {% if kind == "students" %}<td>{% if p.age is not None %}{{ p.age }}{% else %}<span style="color:#c9b892">—</span>{% endif %}</td><td>{{ p.sabr|default:"0" }}</td>{% endif %}
             <td data-v="{{ p.rate|default_if_none:'' }}" class="{% if p.rate is None %}{% elif p.rate >= 85 %}rate-good{% elif p.rate >= 65 %}rate-mid{% else %}rate-bad{% endif %}">{% if p.rate is not None %}{{ p.rate }}%{% else %}—{% endif %}
@@ -152,7 +152,7 @@
         <tbody>
           {% for p in st.people %}
           <tr>
-            <td data-v="{{ p.name }}">{% if kind == "students" %}<a href="{% url 'student_profile' p.id %}" class="student-link">{{ p.name }}</a>{% else %}<a href="{% url 'teacher_profile' p.id %}" class="student-link">{{ p.name }}</a>{% endif %}</td>
+            <td data-v="{{ p.name }}">{% if kind == "students" %}<a href="{% url 'student_profile' p.id %}" class="student-link">{{ p.name }}</a>{% else %}<a {% if not is_teacher_account or p.id == own_teacher_id %}href="{% url 'teacher_profile' p.id %}"{% endif %} class="student-link">{{ p.name }}</a>{% endif %}</td>
             {% if kind == "students" %}<td data-v="{{ p.sub }}">{{ p.sub|default:"—" }}</td>{% endif %}
             <td data-v="{{ p.rate|default_if_none:'' }}" class="{% if p.rate is None %}{% elif p.rate >= 85 %}rate-good{% elif p.rate >= 65 %}rate-mid{% else %}rate-bad{% endif %}">{% if p.rate is not None %}{{ p.rate }}%{% else %}—{% endif %}
               <div class="cmp-sub">{{ p.total }} من {{ p.expected }}</div></td>

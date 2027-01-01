@@ -13,7 +13,17 @@
       try { sessionStorage.setItem(key, id); } catch (e) {}
       if (history.replaceState) history.replaceState(null, '', '#' + id);
     };
-    panes.forEach(p => {
+    // مجموعات اختيارية: <div data-subtabs data-groups="أ|ب|ج"> و<section data-group="ب"> ⇒ تُرتَّب الأزرار بالمجموعة
+    // (ثم بترتيبها في الصفحة) وتُسبق كل مجموعة بعنوانها. بلا data-groups يبقى الترتيب القديم كما هو.
+    const groupOrder = (root.dataset.groups || '').split('|').map(s => s.trim()).filter(Boolean);
+    const rank = p => { const i = groupOrder.indexOf(p.dataset.group || ''); return i === -1 ? groupOrder.length : i; };
+    const ordered = groupOrder.length ? panes.map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]) : panes;
+    let lastGroup = null;
+    ordered.forEach(p => {
+      if (groupOrder.length && (p.dataset.group || '') !== lastGroup) {
+        lastGroup = p.dataset.group || '';
+        if (lastGroup) { const g = document.createElement('span'); g.className = 'subtab-group'; g.textContent = lastGroup; bar.appendChild(g); }
+      }
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.tab = p.dataset.tab; b.textContent = p.dataset.title;
       b.onclick = () => show(p.dataset.tab);
@@ -27,7 +37,7 @@
     if (!panes.some(p => p.dataset.tab === start)) {
       try { start = sessionStorage.getItem(key); } catch (e) { start = null; }
     }
-    if (!panes.some(p => p.dataset.tab === start)) start = panes[0].dataset.tab;
+    if (!panes.some(p => p.dataset.tab === start)) start = ordered[0].dataset.tab;
     show(start);
   });
 

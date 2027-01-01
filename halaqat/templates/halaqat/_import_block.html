@@ -111,7 +111,7 @@
       <div class="total-count">الإجمالي: {{ total }} سجل</div>
     </div>
     <div class="action-row">
-      <a href="{% url 'circles_list' %}" class="btn-primary"
+      <a href="{% url 'recitation_page' %}" class="btn-primary"
          style="text-decoration:none; display:inline-block;">🏠 الذهاب إلى الحلقات</a>
       <a href="{% url 'migrate_sqlite_to_postgres' %}" class="btn-back">← رفع ملف آخر</a>
     </div>
@@ -156,7 +156,8 @@
         <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
           <input type="radio" name="mode" value="merge" checked onchange="refreshBtn()">
           <span><b>دمج مع البيانات الحالية</b> (موصى به) — يضيف الطلاب والحلقات وسجلات الحضور والسبر والتسميع غير الموجودة فقط،
-            ولا يحذف أو يغيّر أي سجل حالي (يُكمل الحقول الفارغة فقط مثل الهاتف وتاريخ الميلاد).</span>
+            ولا يحذف السجلات؛ يُكمل الحقول الفارغة فقط مثل الهاتف وصفته والملاحظات وتاريخ الميلاد، ولا يستبدل القيم الموجودة.
+            لتعديل الأرقام والصفات والملاحظات الموجودة، استخدم <a href="{% url 'phones_page' %}">صفحة أرقام الطلاب</a> واستيراد ملفها.</span>
         </label>
         <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
           <input type="radio" name="mode" value="replace" onchange="refreshBtn()">
@@ -263,7 +264,7 @@ async function runMigration(e) {
           <div class="total-count">الإجمالي: ${data.total} سجل</div>
         </div>
         <div class="action-row">
-          <a href="{% url 'circles_list' %}" class="btn-primary"
+          <a href="{% url 'recitation_page' %}" class="btn-primary"
              style="text-decoration:none; display:inline-block;">🏠 الذهاب إلى الحلقات</a>
           <a href="{% url 'migrate_sqlite_to_postgres' %}" class="btn-back">← رفع ملف آخر</a>
         </div>`;

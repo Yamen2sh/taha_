@@ -2,10 +2,10 @@
 {% block title %}{{ teacher.name }} - جرد الأستاذ{% endblock %}
 {% block content %}
 
-<a href="{% url 'teachers_list' %}" class="back-link">→ رجوع لصفحة الأساتذة</a>
+{% if not is_teacher_account %}<a href="{% url 'teachers_list' %}" class="back-link">→ رجوع لصفحة الأساتذة</a>{% endif %}
 
 <div class="page-header">
-  <h2>👨‍🏫 {{ teacher.name }}</h2>
+  <h2>👨‍🏫 {% if teacher.id == own_teacher_id %}ملفي — {% endif %}{{ teacher.name }}</h2>
   <div class="desc">
     {% if teacher.phone %}الهاتف: {{ teacher.phone }} · {% endif %}
     {% if circles %}يُدرّس حلقة: {% for c in circles %}{{ c.name }}{% if not forloop.last %}، {% endif %}{% endfor %}{% endif %}
