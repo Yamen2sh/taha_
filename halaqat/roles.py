@@ -46,6 +46,7 @@ TEACHER_ALLOWED_URLS = {
     'recitation_add', 'recitation_update', 'recitation_delete',
     'student_profile', 'student_quick_stats', 'student_contacts', 'edit_student',
     'student_phones_json', 'student_daily_report',
+    'student_note_add', 'student_note_update', 'student_note_delete',
     'search_students', 'students_index',
     'absentees_list', 'export_attendance_csv', 'stats_page', 'export_stats_pdf',
     'courses_list', 'course_detail', 'save_course_attendance', 'export_course_attendance_csv',

@@ -64,3 +64,18 @@
 @media (hover:hover) { .dash-kpi[href]:hover,.dash-alert-link:hover,.dash-item:hover,.dash-links a:hover { outline:1px solid var(--primary); outline-offset:2px; } }
 @media(max-width:760px) { .dash-layout { grid-template-columns:1fr; } .dash-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } .dash-header { margin-bottom:22px; } }
 @media(max-width:360px) { .dash-kpi { padding:13px; } .dash-kpi strong { font-size:24px; } .dash-alert summary,.dash-alert-link { gap:8px; padding:12px; } }
+
+/* ملاحظات الطلاب */
+.dash-notes { margin:0 0 30px; }
+.dash-note-add { margin:12px 0; }
+.dash-note-add summary,.dash-note-table summary { cursor:pointer; color:var(--primary-dark); font-weight:700; }
+.dash-notes form label { display:block; color:var(--ink); font-size:13px; margin:8px 0; }
+.dash-notes textarea,.dash-notes select { display:block; width:100%; max-width:520px; padding:8px; border:1px solid var(--surface-border); border-radius:8px; background:var(--white); color:var(--ink); font:inherit; }
+.dash-notes button { padding:6px 10px; border:1px solid var(--surface-border); border-radius:8px; background:var(--bg-alt); color:var(--ink); font:inherit; cursor:pointer; }
+.dash-note-table-wrap { overflow-x:auto; }
+.dash-note-table { width:100%; border-collapse:collapse; text-align:right; font-size:13px; }
+.dash-note-table th,.dash-note-table td { border-bottom:1px solid var(--surface-border); padding:10px; vertical-align:top; }
+.dash-note-table td small { display:block; color:var(--muted); }
+.dash-note-text { min-width:200px; overflow-wrap:anywhere; }
+.dash-note-pages { display:flex; gap:16px; margin-top:12px; color:var(--primary-dark); }
+.dash-note-messages { padding:8px; color:var(--ink); }

@@ -24,7 +24,7 @@ EXPORTED_MODELS = ('halaqat.Teacher', 'halaqat.Circle', 'halaqat.Student', 'hala
                    'halaqat.TeacherAttendance', 'halaqat.Course', 'halaqat.CourseAttendance',
                    'halaqat.CourseTeacherAttendance', 'halaqat.TeacherDailyAttendance',
                    'halaqat.Sabr', 'halaqat.Recitation', 'halaqat.AssistantQuery',
-                   'halaqat.StudentExtraPhone')
+                   'halaqat.StudentExtraPhone', 'halaqat.StudentNote')
 # عند الاستيراد: تُستبدل هذه الجداول، وتبقى AISettings (مفتاح الـ API) كما هي
 REPLACED_MODELS = EXPORTED_MODELS
 KEPT_MODELS = ('halaqat.AISettings',)
@@ -374,6 +374,13 @@ def cascade_impact(to_import, limit=2000):
 
     models = [m for m in _ordered_models() if m._meta.db_table in to_import]
     affected = {}
+    # Collector قد يضع الملاحظات في fast_deletes لا data؛ لا نفوّت حذفها
+    # عندما يستبدل ملف قديم الطلاب دون أن يحتوي جدول الملاحظات.
+    if 'halaqat_student' in to_import and 'halaqat_studentnote' not in to_import:
+        from .models import StudentNote
+        count = StudentNote.objects.count()
+        if count:
+            affected[StudentNote._meta.db_table] = count
     for model in models:
         qs = model.objects.all()[:limit]
         objs = list(qs)
@@ -479,6 +486,11 @@ def import_from_file(path, keep_ai_settings=True, force=False):
                 auto_fields = [f for f in usable if getattr(f, 'auto_now', False) or getattr(f, 'auto_now_add', False)]
                 originals = []                       # (الكائن، {حقل: قيمته في الملف}) لاستعادتها بعد الإدراج
                 problems = []                        # (جدول، id، عمود، القيمة الأصلية)
+                note_users = {}
+                if model._meta.label == 'halaqat.StudentNote':
+                    from django.contrib.auth import get_user_model
+                    User = get_user_model()
+                    note_users = dict(User.objects.values_list('pk', User.USERNAME_FIELD))
                 for row in rows:
                     kwargs = {}
                     for f in usable:
@@ -492,6 +504,14 @@ def import_from_file(path, keep_ai_settings=True, force=False):
                                 problems.append((table, row[pk_field.column] if pk_field is not None else None,
                                                  f.column, raw))
                         kwargs[f.attname] = value
+                    if model._meta.label == 'halaqat.StudentNote':
+                        # الحسابات لا تُنقل مع SQLite: لا نربط الملاحظة بحساب آخر
+                        # يصادف أن يحمل المعرّف نفسه في قاعدة الوجهة.
+                        for relation, username in (('created_by', 'creator_username'),
+                                                   ('edited_by', 'editor_username')):
+                            key = relation + '_id'
+                            if kwargs.get(key) and note_users.get(kwargs[key]) != kwargs.get(username):
+                                kwargs[key] = None
                     obj = model(**kwargs)
                     if pk_field is not None:
                         obj.pk = row[pk_field.column]
