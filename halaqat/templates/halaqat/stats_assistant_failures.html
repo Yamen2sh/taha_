@@ -1,0 +1,34 @@
+{% extends "halaqat/base.html" %}
+{% block title %}أسئلة لم يُجَب عنها — المساعد الإحصائي{% endblock %}
+{% block content %}
+
+<a href="{% url 'stats_assistant' %}" class="back-link">→ رجوع للمساعد الإحصائي</a>
+
+<div class="page-header">
+  <h2>📋 أسئلة لم يُجَب عنها</h2>
+  <div class="desc">الأسئلة التي رفضها المساعد أو احتاج توضيحاً لها أو فشل تنفيذها خلال آخر 90 يوماً، مرتّبة بالتكرار. هي قائمة ما ينقص المساعد: حقل أو كيان جديد يُضاف في <code>ai_entities.py</code> فيجيب عنها تلقائياً.</div>
+</div>
+
+<div class="panel">
+  {% if rows %}
+  <div class="table-scroll">
+    <table class="admin-table">
+      <thead><tr><th>السؤال</th><th>مرات</th><th>مستخدمون</th><th>آخر مرة</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td class="t"><div class="ai-fail-q">{{ r.question }}</div>{% if r.error %}<div class="ai-fail-e">{{ r.error }}</div>{% endif %}</td>
+          <td>{{ r.count }}</td>
+          <td>{{ r.users }}</td>
+          <td>{{ r.last }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="ai-empty">لا توجد أسئلة فاشلة خلال آخر 90 يوماً. 🎉</div>
+  {% endif %}
+</div>
+
+{% endblock %}

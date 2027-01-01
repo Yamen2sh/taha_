@@ -32,6 +32,8 @@
       <label for="{{ form.display_order.id_for_label }}">ترتيب العرض</label>
       {{ form.display_order }}
     </div>
+    <div class="field"><label for="{{ form.whatsapp_group_invite.id_for_label }}">رابط دعوة مجموعة واتساب الحلقة (اختياري)</label>
+      {{ form.whatsapp_group_invite }} {{ form.whatsapp_group_invite.errors }}</div>
     {% if form.errors %}<div class="form-errors">تحقق من الحقول المطلوبة.</div>{% endif %}
     <button type="submit" class="btn-primary">حفظ التعديلات</button>
   </form>

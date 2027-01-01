@@ -12,7 +12,7 @@
       <div class="student-name">
         <div class="avatar">{{ row.student.name|first }}</div>
         <div class="name-col">
-          <div class="name-line"><a href="{% url 'student_profile' row.student.id %}" class="student-link">{{ row.student.name }}</a><button type="button" class="qs-btn" onclick="openQuickStats({{ row.student.id }})" title="إحصائيات آخر 4 أسابيع">📊</button></div>
+          <div class="name-line"><a href="{% url 'student_profile' row.student.id %}" class="student-link">{{ row.student.name }}</a><button type="button" class="qs-btn" onclick="openQuickStats({{ row.student.id }})" title="إحصائيات آخر 4 أسابيع">📊</button>{% if not is_viewer %}<button type="button" class="qs-btn" data-phones="{{ row.student.id }}" title="أرقام الطالب">📞</button>{% endif %}</div>
           <div class="absence-stats">
             <span>غياب الأسبوع: {{ row.week_absences }}</span>
             <span>غياب الشهر: {{ row.month_absences }}</span>
@@ -21,16 +21,16 @@
         </div>
       </div>
       <div class="tristate">
-        <input type="radio" name="abs_status_{{ row.student.id }}" id="abs_present_{{ row.student.id }}" value="present" {% if row.status == 'present' %}checked{% endif %}>
+        <input type="radio" name="status_abs_{{ row.student.id }}" id="abs_present_{{ row.student.id }}" value="present" {% if row.status == 'present' %}checked{% endif %}>
         <label for="abs_present_{{ row.student.id }}" class="present">حاضر</label>
 
-        <input type="radio" name="abs_status_{{ row.student.id }}" id="abs_late_{{ row.student.id }}" value="late" {% if row.status == 'late' %}checked{% endif %}>
+        <input type="radio" name="status_abs_{{ row.student.id }}" id="abs_late_{{ row.student.id }}" value="late" {% if row.status == 'late' %}checked{% endif %}>
         <label for="abs_late_{{ row.student.id }}" class="late">تأخر</label>
 
-        <input type="radio" name="abs_status_{{ row.student.id }}" id="abs_excused_{{ row.student.id }}" value="excused" {% if row.status == 'excused' %}checked{% endif %}>
+        <input type="radio" name="status_abs_{{ row.student.id }}" id="abs_excused_{{ row.student.id }}" value="excused" {% if row.status == 'excused' %}checked{% endif %}>
         <label for="abs_excused_{{ row.student.id }}" class="excused">إذن</label>
 
-        <input type="radio" name="abs_status_{{ row.student.id }}" id="abs_absent_{{ row.student.id }}" value="absent" {% if row.status == 'absent' %}checked{% endif %}>
+        <input type="radio" name="status_abs_{{ row.student.id }}" id="abs_absent_{{ row.student.id }}" value="absent" {% if row.status == 'absent' %}checked{% endif %}>
         <label for="abs_absent_{{ row.student.id }}" class="absent">غائب</label>
       </div>
     </div>
